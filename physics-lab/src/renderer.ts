@@ -907,17 +907,19 @@ function drawRamp(
   ctx.fillText(`h=${h}m（斜面段）`, top[0] + 8, top[1] + 16);
   ctx.fillText(`H=${H}m（离地）`, w2s(view, Math.min(xL + 1.2, 6.2), H)[0], w2s(view, 0, H / 2)[1]);
 
-  // 滑块位置
+  // 滑块/滚球位置
+  const rolling = (engine.params.mode ?? 0) === 1;
   let px: number;
   let py: number;
   let blockAngle = 0;
   if (st.phase === "sliding" || st.phase === "static") {
-    // 沿斜面：x = s·cosθ，y = H + h − s·sinθ（中心抬离半块厚）
-    px = st.s * Math.cos(th) + (bh / 2) * Math.sin(th);
-    py = H + h - st.s * Math.sin(th) + (bh / 2) * Math.cos(th);
-    blockAngle = th;
+    // 沿斜面：x = s·cosθ，y = H + h − s·sinθ（中心抬离半块厚/球半径）
+    const rOff = rolling ? bw / 2 : bh / 2;
+    px = st.s * Math.cos(th) + rOff * Math.sin(th);
+    py = H + h - st.s * Math.sin(th) + rOff * Math.cos(th);
+    blockAngle = rolling ? 0 : th;
   } else {
-    // 飞行/落地：状态里就是绝对坐标
+    // 飞行/地面/落地：状态里就是绝对坐标
     px = st.x + (st.phase === "flying" ? 0 : bw / 2);
     py = st.y + (st.phase === "flying" ? bh / 2 : bh / 2);
   }
@@ -956,17 +958,39 @@ function drawRamp(
     ctx.stroke();
   }
 
-  // 滑块本体（带角度与投影）
+  // 滑块/滚球本体（带角度与投影）
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(blockAngle);
   const hAbove = Math.max(0, (py - bh / 2) * ppm) + (st.phase === "flying" ? 20 : 0);
   applyShadow(ctx, hAbove);
   ctx.fillStyle = mat.color;
-  ctx.fillRect((-bw / 2) * ppm, (-bh / 2) * ppm, bw * ppm, bh * ppm);
-  ctx.strokeStyle = mat.dark;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect((-bw / 2) * ppm, (-bh / 2) * ppm, bw * ppm, bh * ppm);
+  if (rolling && (st.phase === "sliding" || st.phase === "static")) {
+    // 实心球：圆形 + 辐条（视觉上能看出滚动）
+    const r = (bw / 2) * ppm;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = mat.dark;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.save();
+    ctx.rotate(st.s / (bw / 2)); // 纯滚动：转角 = s/r
+    ctx.strokeStyle = mat.dark;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-r, 0);
+    ctx.lineTo(r, 0);
+    ctx.moveTo(0, -r);
+    ctx.lineTo(0, r);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    ctx.fillRect((-bw / 2) * ppm, (-bh / 2) * ppm, bw * ppm, bh * ppm);
+    ctx.strokeStyle = mat.dark;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect((-bw / 2) * ppm, (-bh / 2) * ppm, bw * ppm, bh * ppm);
+  }
   clearShadow(ctx);
   ctx.restore();
   ctx.fillStyle = mat.dark;
@@ -975,17 +999,28 @@ function drawRamp(
 
   // 阶段角标
   ctx.font = "13px system-ui";
-  ctx.fillStyle = st.phase === "static" ? "#64748b" : st.phase === "flying" ? "#1d4ed8" : "#0e7c66";
+  ctx.fillStyle =
+    st.phase === "static"
+      ? "#64748b"
+      : st.phase === "flying"
+        ? "#1d4ed8"
+        : st.phase === "ground"
+          ? "#b45309"
+          : "#0e7c66";
   const phaseText =
     st.phase === "static"
-      ? "✓ tanθ≤μ → 静止，不会掉落"
+      ? "✓ tanθ≤μs → 静止，不会掉落"
       : st.phase === "sliding"
-        ? "⚡ 沿斜面下滑 a=g(sinθ−μcosθ)"
+        ? rolling
+          ? "⚙ 实心球纯滚动 a=(5/7)g·sinθ（静摩擦不做功）"
+          : "⚡ 沿斜面下滑 a=g(sinθ−μcosθ)"
         : st.phase === "flying"
-          ? "🌀 平抛飞行中（只受重力）"
-          : st.bounces > 0
-            ? `✓ 已落地（反弹 ${st.bounces} 次）`
-            : "✓ 已落地";
+          ? "🌀 平抛飞行中（k>0 时受空气阻力）"
+          : st.phase === "ground"
+            ? "🛞 地面滑行中（摩擦减速到停）"
+            : st.bounces > 0
+              ? `✓ 已停止（反弹 ${st.bounces} 次 + 滑行）`
+              : "✓ 已停止";
   ctx.fillText(phaseText, 96, 24);
   ctx.fillStyle = "#64748b";
   ctx.font = "12px system-ui";

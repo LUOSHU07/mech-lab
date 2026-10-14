@@ -1,5 +1,13 @@
 import type { Scenario } from "./core/types";
 
+/** 重力星球预设：一键切换 g，全实验生效（木星 24.79 已在滑杆量程内） */
+export const G_PRESETS: { label: string; value: number; note: string }[] = [
+  { label: "🌍 地球", value: 9.8, note: "g=9.8" },
+  { label: "🌕 月球", value: 1.62, note: "g=1.62，落得慢" },
+  { label: "🔴 火星", value: 3.71, note: "g=3.71，约为地球 38%" },
+  { label: "🟠 木星", value: 24.79, note: "g=24.79，约为地球 2.5 倍" },
+];
+
 /** 第一批实验（MVP 前 2 个）：数据驱动，加实验 = 加一个 JSON/对象 */
 export const SCENARIOS: Scenario[] = [
   {
@@ -13,7 +21,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "h0", label: "下落高度 h₀", min: 5, max: 40, step: 1, default: 24, unit: "m" },
       { key: "m", label: "质量 m", min: 0.1, max: 5, step: 0.1, default: 1, unit: "kg" },
       { key: "b", label: "阻力系数 b", min: 0, max: 2, step: 0.1, default: 0.6, unit: "kg/s" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {
@@ -36,17 +44,22 @@ export const SCENARIOS: Scenario[] = [
     params: [
       { key: "theta", label: "斜面倾角 θ", min: 0, max: 60, step: 1, default: 30, unit: "°" },
       { key: "mu", label: "动摩擦因数 μ", min: 0, max: 0.8, step: 0.05, default: 0.2 },
+      { key: "mus", label: "静摩擦因数 μs", min: 0, max: 0.9, step: 0.05, default: 0.2 },
       { key: "m", label: "质量 m", min: 0.5, max: 5, step: 0.5, default: 2, unit: "kg" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {
         prompt: "θ=30°、μ=0.4 时物块会下滑吗？（tan30°≈0.577）先预测。",
-        answer: "会下滑。判据是比较 μ 与 tanθ：0.4 < 0.577，最大静摩擦小于重力沿斜面的分量。",
+        answer: "会下滑。判据是比较 μs 与 tanθ：0.4 < 0.577，最大静摩擦小于重力沿斜面的分量。",
       },
       {
         prompt: "把 μ 调到 0.6，读数里的加速度变成多少？",
         answer: "物块静止，a=0，静摩擦力恰好等于 mg·sinθ，方向沿斜面向上。",
+      },
+      {
+        prompt: "μs>μ 时会有什么真实现象？试试 μs=0.35、μ=0.2。",
+        answer: "最大静摩擦大于滑动摩擦：物块先被'粘住'（tanθ 介于 μ 与 μs 之间也静止），一旦滑起来摩擦降为 μ，加速度比'只有一个 μ'的简化模型更贴近真实——这就是推箱子最费劲、动起来反而省劲的原因。",
       },
     ],
   },
@@ -61,7 +74,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "v0", label: "初速度 v₀", min: 2, max: 15, step: 1, default: 8, unit: "m/s" },
       { key: "m", label: "小球质量 m", min: 0.1, max: 5, step: 0.1, default: 1, unit: "kg" },
       { key: "h0", label: "抛出高度 h", min: 5, max: 25, step: 1, default: 15, unit: "m" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
       {
         key: "e",
         label: "恢复系数 e（落地反弹）",
@@ -70,6 +83,8 @@ export const SCENARIOS: Scenario[] = [
         step: 0.05,
         default: 0.4,
       },
+      { key: "k", label: "空气阻力系数 k", min: 0, max: 2, step: 0.1, default: 0, unit: "kg/m" },
+      { key: "mug", label: "地面动摩擦因数 μ地", min: 0, max: 0.8, step: 0.05, default: 0.35 },
     ],
     questions: [
       {
@@ -79,6 +94,10 @@ export const SCENARIOS: Scenario[] = [
       {
         prompt: "图中 vx、vy 两条曲线分别是什么形状？为什么？",
         answer: "vx 是水平直线（匀速），vy 是过原点的倾斜直线（匀加速 g）——运动独立性的直接证据。",
+      },
+      {
+        prompt: "空气阻力 k 调到 0.5 后，vx 还是直线吗？小球落地后呢？",
+        answer: "不是了。阻力 F=kv² 与速度反向，vx 会被持续削减（曲线向下弯），下落越快阻力越大、vy 也偏离匀加速；落地反弹结束后小球还带着水平速度，会在地面摩擦（μ地）下继续减速滑行一段才停下——真实世界没有'落地即停'。",
       },
     ],
   },
@@ -104,6 +123,11 @@ export const SCENARIOS: Scenario[] = [
       {
         prompt: "c=0 时读数里的总能量 E 应该怎样变化？",
         answer: "保持不变。E=½kx²+½mv² 在动能与势能之间来回转换，总量守恒；c>0 时 E 才会衰减。",
+      },
+      {
+        prompt: "阻尼系数 c 拉满到 2，振子还振荡吗？看阻尼比 ζ。",
+        answer:
+          "默认 k=100、m=1 时 ζ=c/20：c=2 → ζ=0.1 仍是欠阻尼，只是振幅快速衰减；c=20 才是临界阻尼（最快回零、不振荡）；再大就过阻尼、缓慢爬回。阻尼比比阻尼系数本身更能说明'振不振'。",
       },
     ],
   },
@@ -145,7 +169,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "v0", label: "物块初速度 v₀", min: -4, max: 4, step: 0.5, default: 0, unit: "m/s" },
       { key: "mu", label: "动摩擦因数 μ", min: 0.05, max: 0.8, step: 0.05, default: 0.4 },
       { key: "m", label: "物块质量 m", min: 0.5, max: 4, step: 0.5, default: 1, unit: "kg" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {
@@ -172,7 +196,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "v0", label: "物块初速度 v₀", min: 0, max: 6, step: 0.5, default: 4, unit: "m/s" },
       { key: "mu1", label: "μ₁（块-板）", min: 0.05, max: 0.8, step: 0.05, default: 0.4 },
       { key: "mu2", label: "μ₂（板-地）", min: 0, max: 0.6, step: 0.05, default: 0.2 },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {
@@ -199,7 +223,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "v0", label: "最低点初速度 v₀", min: 2, max: 12, step: 0.5, default: 8, unit: "m/s" },
       { key: "R", label: "圆半径 R", min: 0.3, max: 1.5, step: 0.1, default: 0.8, unit: "m" },
       { key: "m", label: "小球质量 m", min: 0.5, max: 3, step: 0.5, default: 1, unit: "kg" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
       {
         key: "model",
         label: "约束模型",
@@ -320,7 +344,7 @@ export const SCENARIOS: Scenario[] = [
           { label: "杆模型（可拉可支）", value: 1 },
         ],
       },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {
@@ -383,12 +407,24 @@ export const SCENARIOS: Scenario[] = [
     kind: "rampLaunch",
     world: { g: 9.8, pixelsPerMeter: 60 },
     params: [
+      {
+        key: "mode",
+        label: "运动模式",
+        min: 0,
+        max: 1,
+        step: 1,
+        default: 0,
+        options: [
+          { label: "物块滑动（有摩擦损耗）", value: 0 },
+          { label: "实心球纯滚动（静摩擦不做功）", value: 1 },
+        ],
+      },
       { key: "theta", label: "斜面倾角 θ", min: 10, max: 60, step: 1, default: 30, unit: "°" },
       { key: "mu", label: "动摩擦因数 μ", min: 0, max: 0.6, step: 0.05, default: 0.1 },
       { key: "h", label: "滑落高度 h（斜面段）", min: 0.5, max: 3, step: 0.1, default: 1.5, unit: "m" },
       { key: "H", label: "底端离地高度 H", min: 0.5, max: 3, step: 0.1, default: 1.5, unit: "m" },
       { key: "m", label: "物块质量 m", min: 0.5, max: 5, step: 0.5, default: 1, unit: "kg" },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
       {
         key: "e",
         label: "恢复系数 e（落地反弹）",
@@ -397,6 +433,7 @@ export const SCENARIOS: Scenario[] = [
         step: 0.05,
         default: 0.3,
       },
+      { key: "k", label: "空气阻力系数 k（飞行段）", min: 0, max: 2, step: 0.1, default: 0, unit: "kg/m" },
     ],
     questions: [
       {
@@ -408,6 +445,11 @@ export const SCENARIOS: Scenario[] = [
         prompt: "掉落的水平射程由什么决定？把 h 和 H 分别调大看看。",
         answer:
           "底端速度 v=√[2gh(1−μcotθ)] 只由斜面段 h 决定；飞行时间 t=√(2H/g) 只由离地高度 H 决定；射程 R=v·t——两段独立，是多过程题的经典拆分。",
+      },
+      {
+        prompt: "切到'实心球纯滚动'，同样高度 v底 变大还是变小？",
+        answer:
+          "变小：部分重力势能转成了转动动能，平动只分到 5/7——v底=√(10gh/7)≈4.59m/s（滑动无摩擦时是 √(2gh)≈5.42m/s）。滚动到底后同样平抛、反弹、再在地面滑行到停。",
       },
     ],
   },
@@ -425,7 +467,7 @@ export const SCENARIOS: Scenario[] = [
       { key: "M", label: "木板质量 M", min: 1, max: 8, step: 0.5, default: 3, unit: "kg" },
       { key: "mu1", label: "μ₁（块-板）", min: 0.05, max: 0.8, step: 0.05, default: 0.3 },
       { key: "mu2", label: "μ₂（板-地）", min: 0, max: 0.6, step: 0.05, default: 0.1 },
-      { key: "g", label: "重力加速度 g", min: 1, max: 15, step: 0.1, default: 9.8, unit: "m/s²" },
+      { key: "g", label: "重力加速度 g", min: 1, max: 26, step: 0.1, default: 9.8, unit: "m/s²" },
     ],
     questions: [
       {

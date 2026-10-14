@@ -5,6 +5,7 @@ import { SCENARIOS } from "./scenarios";
 import { drawScene, type View } from "./renderer";
 import { drawChart } from "./chart";
 import { MATERIALS, MATERIAL_OPTIONS, bodyMaterial } from "./materials";
+import { G_PRESETS } from "./scenarios";
 import { MEMORY, DEFAULT_MEMORY } from "./memory";
 import { parseProblem, type ParsedProblem } from "./parser";
 
@@ -442,6 +443,27 @@ export default function App() {
                       }}
                       className="w-full"
                     />
+                  )}
+                  {p.key === "g" && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {G_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          title={preset.note}
+                          onClick={() => {
+                            setParams((old) => ({ ...old, g: preset.value }));
+                            engine.setParam("g", preset.value);
+                          }}
+                          className={`text-[11px] px-1.5 py-0.5 rounded border transition-colors ${
+                            Math.abs((params.g ?? 0) - preset.value) < 0.06
+                              ? "bg-[#0e7c66] text-white border-[#0e7c66]"
+                              : "bg-white text-slate-600 border-slate-300 hover:border-[#0e7c66]"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </label>
               ))}

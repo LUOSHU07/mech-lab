@@ -56,6 +56,12 @@ export interface ProjectileState {
   eLoss: number;
   /** 首次落地点 x（理论射程以此为准，null=未落地） */
   firstLandX: number | null;
+  /** 落地反弹结束 → 地面滑行段（摩擦减速，真实多过程链） */
+  sliding: boolean;
+  /** 滑行段累计路程（m） */
+  slideDist: number;
+  /** 已完全停止 */
+  stopped: boolean;
 }
 
 export interface SpringState {
@@ -110,14 +116,14 @@ export interface PlankState {
   done: boolean;
 }
 
-/** 斜面-平抛衔接：滑下（或静止）→ 底端水平抛出 → 落地 */
+/** 斜面-平抛衔接：滑下（或静止）→ 底端水平抛出 → 落地 → 地面滑行到停 */
 export interface RampState {
   kind: "rampLaunch";
   t: number;
   /** 沿斜面从顶端向下的位移（m） */
   s: number;
   v: number;
-  phase: "static" | "sliding" | "flying" | "landed";
+  phase: "static" | "sliding" | "flying" | "ground" | "landed";
   /** 飞行阶段世界坐标（发射点为原点系中的绝对坐标） */
   x: number;
   y: number;
@@ -132,6 +138,8 @@ export interface RampState {
   eLoss: number;
   /** 飞行/反弹轨迹（世界坐标） */
   trail: [number, number][];
+  /** 地面滑行段累计路程（m） */
+  slideDist: number;
 }
 
 /** 子弹打木块-板块综合：瞬时完全非弹性碰撞 → 板上滑行 → 可能掉落 */
@@ -292,6 +300,9 @@ export class Engine {
           bounces: 0,
           eLoss: 0,
           firstLandX: null,
+          sliding: false,
+          slideDist: 0,
+          stopped: false,
         };
       case "spring":
         return { kind: "spring", t: 0, x: p.x0, v: 0 };
@@ -406,6 +417,7 @@ export class Engine {
           bounces: 0,
           eLoss: 0,
           trail: [],
+          slideDist: 0,
         };
       case "bulletPlank": {
         const vCommon = (p.mb * p.vb) / (p.mb + p.m);
@@ -594,11 +606,12 @@ export class Engine {
   private stepIncline(dt: number) {
     const st = this.state as InclineState;
     const { theta, mu, g } = this.params;
+    const mus = this.params.mus ?? mu; // 静摩擦因数（默认=动摩擦，行为不变）
     st.t += dt;
     const th = (theta * Math.PI) / 180;
     const gPar = g * Math.sin(th);
     const gPerp = g * Math.cos(th);
-    const holds = Math.abs(gPar) <= mu * gPerp + 1e-9;
+    const holds = Math.abs(gPar) <= mus * gPerp + 1e-9; // 自锁判据用静摩擦 μs
     if (st.sliding && Math.abs(st.v) < 1e-6 && holds) {
       st.sliding = false;
       st.v = 0;
@@ -609,7 +622,7 @@ export class Engine {
     } else {
       st.sliding = true;
       const dir = Math.abs(st.v) > 1e-6 ? Math.sign(st.v) : Math.sign(gPar) || 1;
-      st.a = gPar - dir * mu * gPerp;
+      st.a = gPar - dir * mu * gPerp; // 滑动后用动摩擦 μ
       st.v += st.a * dt;
       st.s += st.v * dt;
       if (st.s <= 0) {
@@ -626,28 +639,59 @@ export class Engine {
     }
   }
 
-  /** 平抛：水平匀速 + 竖直自由落体；落地按恢复系数 e 反弹（真实材料库） */
+  /**
+   * 平抛：水平匀速 + 竖直自由落体（可选二次空气阻力 F=kv²）；
+   * 落地按恢复系数 e 反弹（真实材料库）→ 反弹结束后转地面滑行（μ地 摩擦减速）→ 停止
+   */
   private stepProjectile(dt: number) {
     const st = this.state as ProjectileState;
-    const { g, v0, e } = this.params;
-    if (st.landed) return;
+    const { g, v0, e, m } = this.params;
+    const kd = this.params.k ?? 0;
+    const mug = this.params.mug ?? 0;
+    if (st.stopped) return;
     st.t += dt;
-    st.vx = v0; // 初速度可即时调整（水平方向匀速）
-    st.vy -= g * dt;
-    st.x += st.vx * dt;
-    st.y += st.vy * dt;
-    if (st.y <= 0) {
-      st.y = 0;
-      const impact = -st.vy; // 落地速率
-      const rest = e ?? 0;
-      if (st.firstLandX === null) st.firstLandX = st.x; // 理论射程看首次落点
-      if (rest > 0.05 && impact > 0.8 && st.bounces < 3) {
-        // 牛顿碰撞定律：vy' = e·|vy|，损失的能量转入形变/声/热
-        st.eLoss += 0.5 * (impact * impact - (impact * rest) ** 2);
-        st.vy = impact * rest;
-        st.bounces += 1;
+    if (!st.landed) {
+      if (kd > 0) {
+        // 二次空气阻力：F=kv²，方向与速度相反（k 已折算 ½ρCdA，单位 kg/m）
+        const v = Math.hypot(st.vx, st.vy);
+        if (v > 1e-9) {
+          const dec = (kd * v) / m;
+          st.vx -= dec * st.vx * dt;
+          st.vy += (-g - dec * st.vy) * dt;
+        }
       } else {
-        st.landed = true;
+        st.vx = v0; // 初速度可即时调整（无阻力时水平方向匀速）
+        st.vy -= g * dt;
+      }
+      st.x += st.vx * dt;
+      st.y += st.vy * dt;
+      if (st.y <= 0) {
+        st.y = 0;
+        const impact = -st.vy; // 落地速率
+        const rest = e ?? 0;
+        if (st.firstLandX === null) st.firstLandX = st.x; // 理论射程看首次落点
+        if (rest > 0.05 && impact > 0.8 && st.bounces < 3) {
+          // 牛顿碰撞定律：vy' = e·|vy|，损失的能量转入形变/声/热
+          st.eLoss += 0.5 * (impact * impact - (impact * rest) ** 2);
+          st.vy = impact * rest;
+          st.bounces += 1;
+        } else {
+          st.landed = true;
+          st.sliding = mug > 0.01; // 有地面摩擦 → 继续滑行（多过程真实链）
+          if (!st.sliding) this.running = false;
+        }
+      }
+    } else {
+      // 地面滑行段：a=μg 恒定减速，直到停止（或滑出画面）
+      const decel = mug * g;
+      st.slideDist += Math.abs(st.vx) * dt;
+      if (Math.abs(st.vx) <= decel * dt) st.vx = 0;
+      else st.vx -= Math.sign(st.vx) * decel * dt;
+      st.vy = 0;
+      st.y = 0;
+      st.x += st.vx * dt;
+      if (st.vx === 0 || st.x > 60) {
+        st.stopped = true;
         this.running = false;
       }
     }
@@ -841,23 +885,34 @@ export class Engine {
     if (st.dir === 1 && prev < Math.PI && st.phi >= Math.PI) st.passedTop = true;
   }
 
-  /** 斜面-平抛衔接：先判会不会滑 → 底端水平抛出 → 落地（会不会掉、掉在哪） */
+  /**
+   * 斜面-平抛衔接：先判会不会滑（或选实心球纯滚动）→ 底端水平抛出（可选空气阻力）
+   * → 落地反弹 → 地面滑行到停（会不会掉、掉在哪、滑多远）
+   */
   private stepRamp(dt: number) {
     const st = this.state as RampState;
     const { theta, mu, h, H, g, e } = this.params;
+    const kd = this.params.k ?? 0;
+    const m = this.params.m;
     st.t += dt;
     if (st.phase === "static" || st.phase === "landed") return;
     const rad = (theta * Math.PI) / 180;
-    const a = g * (Math.sin(rad) - mu * Math.cos(rad));
     const xL = h / Math.tan(rad); // 斜面水平跨度（也是发射点 x）
     if (st.phase === "sliding") {
-      if (a <= 0) {
-        st.phase = "static"; // tanθ≤μ：静止，不会掉落
-        this.running = false;
-        return;
+      if ((this.params.mode ?? 0) === 1) {
+        // 实心球纯滚动：静摩擦不做功（无摩擦损耗），a = g·sinθ/(1+2/5) = (5/7)g·sinθ
+        st.v += ((g * Math.sin(rad)) / 1.4) * dt;
+        st.s += st.v * dt;
+      } else {
+        const a = g * (Math.sin(rad) - mu * Math.cos(rad));
+        if (a <= 0) {
+          st.phase = "static"; // tanθ≤μ：静止，不会掉落
+          this.running = false;
+          return;
+        }
+        st.v += a * dt;
+        st.s += st.v * dt;
       }
-      st.v += a * dt;
-      st.s += st.v * dt;
       if (st.s >= h / Math.sin(rad)) {
         st.s = h / Math.sin(rad);
         st.x = xL;
@@ -869,8 +924,33 @@ export class Engine {
       }
       return;
     }
-    // 平抛阶段（含落地反弹）
-    st.vy -= g * dt;
+    if (st.phase === "ground") {
+      // 地面滑行段：μ 摩擦减速到停止（或滑出画面）
+      st.slideDist += Math.abs(st.vx) * dt;
+      const decel = mu * g;
+      if (Math.abs(st.vx) <= decel * dt) st.vx = 0;
+      else st.vx -= Math.sign(st.vx) * decel * dt;
+      st.vy = 0;
+      st.y = 0;
+      st.x += st.vx * dt;
+      st.trail.push([st.x, st.y]);
+      if (st.vx === 0 || st.x > 18) {
+        st.phase = "landed";
+        this.running = false;
+      }
+      return;
+    }
+    // 平抛阶段（含落地反弹；可选二次空气阻力）
+    if (kd > 0) {
+      const v = Math.hypot(st.vx, st.vy);
+      if (v > 1e-9) {
+        const dec = (kd * v) / m;
+        st.vx -= dec * st.vx * dt;
+        st.vy += (-g - dec * st.vy) * dt;
+      }
+    } else {
+      st.vy -= g * dt;
+    }
     st.x += st.vx * dt;
     st.y += st.vy * dt;
     st.trail.push([st.x, st.y]);
@@ -884,8 +964,13 @@ export class Engine {
         st.vy = impact * rest;
         st.bounces += 1;
       } else {
-        st.phase = "landed";
-        this.running = false;
+        // 反弹结束 → 转地面滑行（μ>0 时），否则就地停
+        if (mu > 0.01 && st.vx > 0.05) {
+          st.phase = "ground";
+        } else {
+          st.phase = "landed";
+          this.running = false;
+        }
       }
     }
   }
@@ -985,7 +1070,7 @@ export class Engine {
       case "rampLaunch": {
         const { theta, h, H } = this.params;
         const rad = (theta * Math.PI) / 180;
-        const flying = st.phase === "flying" || st.phase === "landed";
+        const flying = st.phase === "flying" || st.phase === "ground" || st.phase === "landed";
         const speed = flying ? Math.hypot(st.vx, st.vy) : st.v;
         const y = flying ? st.y : H + h - st.s * Math.sin(rad);
         this.series[0].points.push({ t: st.t, y: speed });
@@ -1034,7 +1119,14 @@ export class Engine {
       }
     } else if (this.scenario.kind === "projectile") {
       const { m, g } = this.params;
+      const st = this.state as ProjectileState;
       out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      const kd = this.params.k ?? 0;
+      if (kd > 0 && !st.landed) {
+        // 二次空气阻力 F=kv²，与速度反向
+        const v = Math.hypot(st.vx, st.vy);
+        out.push({ id: "drag", label: "f阻", vec: [-kd * v * st.vx, -kd * v * st.vy] });
+      }
     } else if (this.scenario.kind === "spring") {
       const { k, c } = this.params;
       const st = this.state as SpringState;
@@ -1102,9 +1194,31 @@ export class Engine {
       const { theta, mu, m, g } = this.params;
       const st = this.state as RampState;
       const th = (theta * Math.PI) / 180;
+      const kd = this.params.k ?? 0;
       if (st.phase === "flying" || st.phase === "landed") {
-        // 飞行段：只受重力（抛体）
+        // 飞行段：只受重力（抛体；k>0 时另有空气阻力）
         out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+        if (kd > 0 && st.phase === "flying") {
+          const v = Math.hypot(st.vx, st.vy);
+          out.push({ id: "drag", label: "f阻", vec: [-kd * v * st.vx, -kd * v * st.vy] });
+        }
+      } else if (st.phase === "ground") {
+        // 地面滑行段：重力/支持力/滑动摩擦（水平，与速度反向）
+        out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+        out.push({ id: "normal", label: "N", vec: [0, m * g] });
+        if (Math.abs(st.vx) > 1e-6)
+          out.push({ id: "friction", label: "f", vec: [-Math.sign(st.vx) * mu * m * g, 0] });
+      } else if (st.phase === "sliding" && (this.params.mode ?? 0) === 1) {
+        // 纯滚动：静摩擦沿斜面向上，大小 (2/7)mg·sinθ（提供转动力矩，不做功）
+        const N = m * g * Math.cos(th);
+        const fS = (2 / 7) * m * g * Math.sin(th);
+        out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+        out.push({ id: "normal", label: "N", vec: [N * Math.sin(th), N * Math.cos(th)] });
+        out.push({
+          id: "friction",
+          label: "f静",
+          vec: [-fS * Math.cos(th), fS * Math.sin(th)],
+        });
       } else if (st.phase === "sliding") {
         // 滑动段：G / N / f（沿斜面，方向与运动相反）
         const N = m * g * Math.cos(th);
@@ -1230,26 +1344,41 @@ export class Engine {
     if (this.scenario.kind === "massEnergy") return this.readoutMassEnergy();
     const st = this.state as InclineState;
     const { theta, mu, m, g } = this.params;
+    const mus = this.params.mus ?? mu;
     const th = (theta * Math.PI) / 180;
     const N = m * g * Math.cos(th);
     const f = st.sliding ? mu * N : m * g * Math.sin(th);
-    const holds = Math.tan(th) <= mu;
+    const holds = Math.tan(th) <= mus;
     return [
       { label: "时间 t", value: `${st.t.toFixed(2)} s` },
       { label: "沿斜面位移 s", value: `${st.s.toFixed(2)} m` },
       { label: "速度 v", value: `${st.v.toFixed(2)} m/s` },
       { label: "加速度 a", value: `${st.a.toFixed(2)} m/s²` },
       { label: "支持力 N", value: `${N.toFixed(1)} N` },
-      { label: "摩擦力 f", value: `${f.toFixed(1)} N` },
+      { label: "摩擦力 f", value: `${f.toFixed(1)} N（${st.sliding ? `滑动 μ=${mu}` : `静 μs=${mus}`}）` },
       { label: "状态", value: st.done ? "到达底端" : st.sliding ? "滑动中" : "静止" },
-      { label: "判定 tanθ vs μ", value: `${Math.tan(th).toFixed(3)} ${holds ? "≤" : ">"} ${mu} → ${holds ? "静止" : "下滑"}` },
+      {
+        label: "自锁判定 tanθ vs μs",
+        value: `${Math.tan(th).toFixed(3)} ${holds ? "≤" : ">"} ${mus} → ${holds ? "静止" : "下滑"}${!holds && mus > mu ? "（滑动后摩擦降为 μ）" : ""}`,
+      },
     ];
   }
 
   private readoutProjectile(): ReadoutLine[] {
     const st = this.state as ProjectileState;
-    const { g, h0, v0 } = this.params;
+    const { g, h0, v0, m } = this.params;
+    const kd = this.params.k ?? 0;
+    const mug = this.params.mug ?? 0;
     const tFall = Math.sqrt((2 * h0) / g);
+    const phaseText = st.stopped
+      ? "已停止（滑行结束）"
+      : st.sliding
+        ? "地面滑行中（摩擦减速）"
+        : st.landed
+          ? "落地"
+          : st.bounces > 0
+            ? `反弹中（第 ${st.bounces} 次后）`
+            : "飞行中";
     return [
       { label: "时间 t", value: `${st.t.toFixed(2)} s` },
       { label: "水平位移 x", value: `${st.x.toFixed(2)} m` },
@@ -1257,11 +1386,30 @@ export class Engine {
       { label: "vx（水平分量）", value: `${st.vx.toFixed(2)} m/s` },
       { label: "vy（竖直分量）", value: `${st.vy.toFixed(2)} m/s` },
       { label: "合速度 |v|", value: `${Math.hypot(st.vx, st.vy).toFixed(2)} m/s` },
-      { label: "落地时间 √(2h/g)", value: `${tFall.toFixed(2)} s` },
-      { label: "理论射程 v₀·√(2h/g)", value: `${(v0 * tFall).toFixed(2)} m` },
+      ...(kd > 0
+        ? [
+            { label: "空气阻力 f=kv²", value: `${(kd * Math.hypot(st.vx, st.vy) ** 2).toFixed(2)} N` },
+            { label: "收尾速度 √(mg/k)", value: `${Math.sqrt((m * g) / kd).toFixed(2)} m/s` },
+          ]
+        : []),
+      {
+        label: "落地时间 √(2h/g)",
+        value: kd > 0 ? `${tFall.toFixed(2)} s（无阻力理论）` : `${tFall.toFixed(2)} s`,
+      },
+      {
+        label: "理论射程 v₀·√(2h/g)",
+        value: kd > 0 ? `${(v0 * tFall).toFixed(2)} m（无阻力理论）` : `${(v0 * tFall).toFixed(2)} m`,
+      },
       { label: "首次落点 x", value: st.firstLandX !== null ? `${st.firstLandX.toFixed(2)} m` : "—" },
       { label: "反弹次数（e=恢复系数）", value: `${st.bounces}（e=${(this.params.e ?? 0).toFixed(2)}）` },
-      { label: "碰撞能量损失", value: `${(this.params.m * st.eLoss).toFixed(1)} J` },
+      { label: "碰撞能量损失", value: `${(m * st.eLoss).toFixed(1)} J` },
+      ...(mug > 0
+        ? [
+            { label: "地面滑行路程", value: `${st.slideDist.toFixed(2)} m` },
+            { label: "地面减速 a=μg", value: `${(mug * g).toFixed(2)} m/s²` },
+          ]
+        : []),
+      { label: "状态", value: phaseText },
     ];
   }
 
@@ -1271,6 +1419,12 @@ export class Engine {
     const Ek = 0.5 * m * st.v ** 2;
     const Ep = 0.5 * k * st.x ** 2;
     const T = 2 * Math.PI * Math.sqrt(m / k);
+    // 阻尼参数：ζ=c/(2√(km))，欠阻尼 ζ<1 振荡衰减、临界 ζ=1 最快回零、过阻尼 ζ>1 缓慢爬回
+    const zeta = c / (2 * Math.sqrt(k * m));
+    const regime =
+      c === 0 ? "无阻尼（机械能守恒）" : zeta < 1 ? "欠阻尼（振荡衰减）" : zeta === 1 ? "临界阻尼（最快回零不振荡）" : "过阻尼（缓慢爬回）";
+    const w2 = k / m - (c / (2 * m)) ** 2;
+    const Td = w2 > 0 ? 2 * Math.PI / Math.sqrt(w2) : NaN;
     return [
       { label: "时间 t", value: `${st.t.toFixed(2)} s` },
       { label: "位移 x", value: `${st.x.toFixed(3)} m` },
@@ -1279,7 +1433,20 @@ export class Engine {
       { label: "动能 Ek=½mv²", value: `${Ek.toFixed(2)} J` },
       { label: "势能 Ep=½kx²", value: `${Ep.toFixed(2)} J` },
       { label: "总能量 E", value: `${(Ek + Ep).toFixed(2)} J${c === 0 ? "（守恒）" : "（衰减中）"}` },
-      { label: "周期 T=2π√(m/k)", value: `${T.toFixed(3)} s` },
+      { label: "无阻尼周期 T=2π√(m/k)", value: `${T.toFixed(3)} s` },
+      { label: "阻尼比 ζ=c/(2√(km))", value: `${zeta.toFixed(3)} → ${regime}` },
+      ...(c > 0
+        ? [
+            {
+              label: "有阻尼周期 T′",
+              value: Number.isFinite(Td) ? `${Td.toFixed(3)} s（比无阻尼长）` : "—（不振荡）",
+            },
+            {
+              label: "衰减时间常数 2m/c",
+              value: `${(2 * m / c).toFixed(2)} s（振幅每过此时间×e^-1）`,
+            },
+          ]
+        : []),
     ];
   }
 
@@ -1571,43 +1738,68 @@ export class Engine {
     ];
   }
 
-  /** 斜面-平抛衔接：会不会滑、v底、飞行时间、射程、反弹损失 */
+  /** 斜面-平抛衔接：会不会滑/滚动、v底、飞行时间、射程、反弹损失、地面滑行 */
   private readoutRamp(): ReadoutLine[] {
     const st = this.state as RampState;
     const { theta, mu, h, H, m, g, e } = this.params;
+    const kd = this.params.k ?? 0;
+    const rolling = (this.params.mode ?? 0) === 1;
     const th = (theta * Math.PI) / 180;
-    const slides = Math.tan(th) > mu;
-    const vBottom = Math.sqrt(Math.max(0, 2 * g * h * (1 - mu / Math.tan(th))));
+    const slides = rolling ? true : Math.tan(th) > mu;
+    const vBottom = rolling
+      ? Math.sqrt((2 * g * h) / 1.4) // 滚动：mgh→½mv²(1+2/5)
+      : Math.sqrt(Math.max(0, 2 * g * h * (1 - mu / Math.tan(th))));
     const tFly = Math.sqrt((2 * H) / g);
     const eRest = e ?? 0.3;
     const phaseText =
       st.phase === "static"
         ? "静止（不掉落）"
         : st.phase === "sliding"
-          ? "沿斜面下滑"
+          ? rolling
+            ? "实心球纯滚动 (5/7)g·sinθ"
+            : "沿斜面下滑"
           : st.phase === "flying"
             ? "平抛飞行中"
-            : st.bounces > 0
-              ? `已落地（反弹 ${st.bounces} 次后停止）`
-              : "已落地";
+            : st.phase === "ground"
+              ? "地面滑行中（摩擦减速）"
+              : st.bounces > 0
+                ? `已停止（反弹 ${st.bounces} 次 + 滑行 ${(st.slideDist).toFixed(2)}m）`
+                : "已停止";
     return [
       { label: "时间 t", value: `${st.t.toFixed(2)} s` },
+      ...(rolling
+        ? [{ label: "运动模式", value: "实心球纯滚动（静摩擦不做功，无摩擦损耗）" }]
+        : [
+            {
+              label: "会不会滑（tanθ vs μ）",
+              value: `${Math.tan(th).toFixed(3)} ${slides ? ">" : "≤"} ${mu} → ${slides ? "会下滑" : "静止不掉"}`,
+            },
+          ]),
       {
-        label: "会不会滑（tanθ vs μ）",
-        value: `${Math.tan(th).toFixed(3)} ${slides ? ">" : "≤"} ${mu} → ${slides ? "会下滑" : "静止不掉"}`,
+        label: rolling ? "加速度 a=(5/7)g·sinθ" : "加速度 a=g(sinθ−μcosθ)",
+        value: slides
+          ? rolling
+            ? `${((g * Math.sin(th)) / 1.4).toFixed(2)} m/s²`
+            : `${(g * (Math.sin(th) - mu * Math.cos(th))).toFixed(2)} m/s²`
+          : "0（静止）",
       },
-      { label: "加速度 a=g(sinθ−μcosθ)", value: slides ? `${(g * (Math.sin(th) - mu * Math.cos(th))).toFixed(2)} m/s²` : "0（静止）" },
       { label: "底端速度 v底", value: slides ? `${vBottom.toFixed(2)} m/s` : "—" },
       {
         label: "飞行时间 √(2H/g)",
         value:
           st.phase === "flying" && st.launchT !== null
             ? `${(st.t - st.launchT).toFixed(3)} s`
-            : `${tFly.toFixed(3)} s（理论）`,
+            : kd > 0
+              ? `${tFly.toFixed(3)} s（无阻力理论）`
+              : `${tFly.toFixed(3)} s（理论）`,
       },
       { label: "射程 R（首次落点）", value: st.range !== null ? `${st.range.toFixed(2)} m` : "—" },
+      ...(kd > 0
+        ? [{ label: "空气阻力（飞行段）", value: `k=${kd} kg/m，f=kv² 随速度衰减` }]
+        : []),
       { label: "材料恢复系数 e", value: `${eRest.toFixed(2)}（反弹 ${st.bounces} 次）` },
       { label: "碰撞能量损失", value: `${(m * st.eLoss).toFixed(1)} J（转入形变/声/热）` },
+      { label: "地面滑行路程", value: `${st.slideDist.toFixed(2)} m（a=μg=${(mu * g).toFixed(2)} m/s²）` },
       { label: "状态", value: phaseText },
     ];
   }

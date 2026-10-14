@@ -57,7 +57,8 @@ def cnb_token():
 
 def cnb_refresh_split():
     """把 力学教学平台/ 目录拆成独立历史的 EXPORT_BRANCH（先删旧分支再全量拆，仓库小、速度快）"""
-    run(["git", "-C", WORK_ROOT, "branch", "-D", EXPORT_BRANCH])
+    subprocess.run(["git", "-C", WORK_ROOT, "branch", "-D", EXPORT_BRANCH],
+                   capture_output=True)  # 分支可能不存在，忽略
     run(["git", "-C", WORK_ROOT, "-c", "core.quotepath=false", "subtree",
          "split", "-P", PREFIX, "-b", EXPORT_BRANCH], timeout=300)
     return run(["git", "-C", WORK_ROOT, "rev-parse", EXPORT_BRANCH]).strip()
