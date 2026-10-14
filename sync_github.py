@@ -1,25 +1,117 @@
 #!/usr/bin/env python3
-"""力学教学平台 · GitHub 同步脚本（绕过 git 端点干扰，走 api.github.com）
+"""力学教学平台 · 双远程同步脚本（CNB 主仓库 + GitHub 镜像）
 
 用法（在任意目录）：
-  python sync_github.py status          # 对比本地与远程差异
-  python sync_github.py push -m "说明"  # 推送变更文件为一个提交
-  python sync_github.py pull --yes      # 拉取远程全部文件覆盖本地（先跑 status 看清差异！）
+  python sync_github.py status          # 对比本地与 CNB 主仓库差异
+  python sync_github.py push -m "说明"  # 推送：CNB（git 直推）+ GitHub（API 镜像，尽力而为）
+  python sync_github.py pull --yes      # 拉取 CNB main 覆盖本地（先跑 status 看清差异！）
 
-依赖：本机 gh CLI 已登录（D:/Agent/bin/gh），仓库 LUOSHU07/mech-lab（私有）。
-铁律：push 前先过 AGENTS.md 门禁（tsc -b + vite build）；pull 会覆盖本地文件，先 status。
+远程：
+  主仓库   https://cnb.cool/mang07/mech-lab  （国内，git push 直推畅通）
+  镜像     https://github.com/LUOSHU07/mech-lab （本机 git 端点被干扰，走 api.github.com）
+
+依赖：gh CLI 已登录（GitHub 镜像用）；~/.cnb/token 里有 CNB 访问令牌。
+铁律：push 前先过 AGENTS.md 门禁（tsc -b + vite build）；pull 会覆盖/删除本地文件，先 status。
 """
-import base64, json, subprocess, urllib.request, os, sys, argparse
+import base64, json, subprocess, urllib.request, os, sys, argparse, hashlib
 
-REPO = "LUOSHU07/mech-lab"
+REPO = "LUOSHU07/mech-lab"                      # GitHub 镜像
+CNB_URL = "https://cnb.cool/mang07/mech-lab.git"  # CNB 主仓库
+WORK_ROOT = "D:/hermeswork"                     # git 仓库根
+PREFIX = "力学教学平台"                          # subtree 前缀
+EXPORT_BRANCH = "mech-lab-export"
 SRC = os.path.dirname(os.path.abspath(__file__))
 GH = "D:/Agent/bin/gh"
 SKIP_EXT = (".png", ".tsbuildinfo", ".zip")
 SKIP_DIRS = {"node_modules", "dist", "__pycache__"}
 
+# ---------- 通用 ----------
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"命令失败: {' '.join(cmd)}\n{r.stderr.strip()}")
+    return r.stdout
+
+def local_files():
+    out = {}
+    for root, dirs, names in os.walk(SRC):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git")]
+        for n in names:
+            if n.endswith(SKIP_EXT): continue
+            p = os.path.join(root, n)
+            out[os.path.relpath(p, SRC).replace("\\", "/")] = p
+    return out
+
+def lsha(p):
+    """用 git hash-object 计算（按 autocrlf 归一化行尾，与库内 blob 一致；二进制文件不受影响）"""
+    return run(["git", "-C", WORK_ROOT, "hash-object", p]).strip()
+
+# ---------- CNB（主仓库，git 直推）----------
+
+def cnb_token():
+    tok_path = os.path.expanduser("~/.cnb/token")
+    with open(tok_path, encoding="utf-8") as f:
+        return json.load(f)["auths"]["cnb.cool"]["access_token"]
+
+def cnb_refresh_split():
+    """把 力学教学平台/ 目录拆成独立历史的 EXPORT_BRANCH（先删旧分支再全量拆，仓库小、速度快）"""
+    run(["git", "-C", WORK_ROOT, "branch", "-D", EXPORT_BRANCH])
+    run(["git", "-C", WORK_ROOT, "-c", "core.quotepath=false", "subtree",
+         "split", "-P", PREFIX, "-b", EXPORT_BRANCH], timeout=300)
+    return run(["git", "-C", WORK_ROOT, "rev-parse", EXPORT_BRANCH]).strip()
+
+def cnb_push(message):
+    sha = cnb_refresh_split()
+    tok = cnb_token()
+    url = f"https://cnb:{tok}@cnb.cool/mang07/mech-lab.git"
+    run(["git", "-C", WORK_ROOT, "push", url, f"{EXPORT_BRANCH}:refs/heads/main"],
+        timeout=300)
+    print(f"CNB push 完成 → main @ {sha[:8]}（{message}）")
+    return True
+
+def cnb_remote_tree():
+    """fetch CNB main 并返回 {path: blob_sha}"""
+    tok = cnb_token()
+    url = f"https://cnb:{tok}@cnb.cool/mang07/mech-lab.git"
+    run(["git", "-C", WORK_ROOT, "fetch", "--force", url, "refs/heads/main:refs/cnb-main"],
+        timeout=300)
+    out = run(["git", "-C", WORK_ROOT, "-c", "core.quotepath=false", "ls-tree", "-r", "refs/cnb-main"])
+    tree = {}
+    for line in out.splitlines():
+        meta, path = line.split("\t", 1)
+        _, otype, sha = meta.split()
+        if otype == "blob":
+            tree[path] = sha
+    return tree
+
+def cnb_diff(lf):
+    rt = cnb_remote_tree()
+    changed = [rel for rel, p in sorted(lf.items()) if rel not in rt or lsha(p) != rt[rel]]
+    removed = sorted(set(rt) - set(lf))
+    return rt, changed, removed
+
+def cnb_pull(rt, lf):
+    for rel, sha in sorted(rt.items()):
+        r = subprocess.run(["git", "-C", WORK_ROOT, "cat-file", "blob", sha],
+                           capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"读取远程文件失败: {rel}")
+        dest = os.path.join(SRC, rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:          # 二进制写入，图片等不损坏
+            f.write(r.stdout)
+        print("pulled:", rel)
+    for rel in sorted(set(lf) - set(rt)):
+        os.remove(os.path.join(SRC, rel.replace("/", os.sep)))
+        print("deleted:", rel)
+
+# ---------- GitHub（镜像，走 api.github.com）----------
+
 def token():
     t = subprocess.run([GH, "auth", "token"], capture_output=True, text=True).stdout.strip()
-    if not t: sys.exit("gh 未登录")
+    if not t: return None
     return t
 
 def api(method, path, body=None, tok=None, ok=(200, 201)):
@@ -34,93 +126,84 @@ def api(method, path, body=None, tok=None, ok=(200, 201)):
         if e.code in ok: return {}
         raise
 
-def local_files():
-    out = {}
-    for root, dirs, names in os.walk(SRC):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git")]
-        for n in names:
-            if n.endswith(SKIP_EXT): continue
-            p = os.path.join(root, n)
-            out[os.path.relpath(p, SRC).replace("\\", "/")] = p
-    return out
+def gh_mirror(changed, message):
+    """把变更文件镜像到 GitHub（尽力而为，失败只警告不中断）"""
+    tok = token()
+    if not tok:
+        print("⚠️ gh 未登录，跳过 GitHub 镜像"); return
+    try:
+        try:
+            head = api("GET", f"/repos/{REPO}/commits/main", tok=tok)
+            base_tree, parents = head["commit"]["tree"]["sha"], [head["sha"]]
+        except Exception:
+            base_tree, parents = None, []
+        entries = []
+        for rel in changed:
+            entries.append({"path": rel, "mode": "100644", "type": "blob",
+                "sha": api("POST", f"/repos/{REPO}/git/blobs",
+                    {"content": base64.b64encode(open(lf_path(rel), "rb").read()).decode(),
+                     "encoding": "base64"}, tok=tok)["sha"]})
+            print("mirror:", rel)
+        body = {"tree": entries}
+        if base_tree: body["base_tree"] = base_tree
+        tree = api("POST", f"/repos/{REPO}/git/trees", body, tok=tok)
+        cb = {"message": f"[mirror] {message}", "tree": tree["sha"]}
+        if parents: cb["parents"] = parents
+        c = api("POST", f"/repos/{REPO}/git/commits", cb, tok=tok)
+        if parents:
+            api("PATCH", f"/repos/{REPO}/git/refs/heads/main", {"sha": c["sha"]}, tok=tok)
+        else:
+            api("POST", f"/repos/{REPO}/git/refs", {"ref": "refs/heads/main", "sha": c["sha"]}, tok=tok)
+        print(f"GitHub 镜像完成 @ {c['sha'][:8]}")
+    except Exception as e:
+        print(f"⚠️ GitHub 镜像失败（不影响 CNB 主仓库）：{e}")
 
-def remote_tree(tok):
-    head = api("GET", f"/repos/{REPO}/commits/main", tok=tok)
-    tree_sha = head["commit"]["tree"]["sha"]
-    tree = api("GET", f"/repos/{REPO}/git/trees/{tree_sha}?recursive=1", tok=tok)
-    return head, {t["path"]: t["sha"] for t in tree["tree"] if t["type"] == "blob"}
+def lf_path(rel):
+    return os.path.join(SRC, rel.replace("/", os.sep))
 
-def blob_sha(tok, path):
-    return api("POST", f"/repos/{REPO}/git/blobs",
-               {"content": base64.b64encode(open(path, "rb").read()).decode(),
-                "encoding": "base64"}, tok=tok)["sha"]
+# ---------- main ----------
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["status", "push", "pull"])
     ap.add_argument("-m", "--message", default="sync: 更新")
-    ap.add_argument("--yes", action="store_true", help="pull 时确认覆盖本地")
+    ap.add_argument("--yes", action="store_true", help="pull 时确认覆盖/删除本地文件")
     a = ap.parse_args()
-    tok = token()
     lf = local_files()
 
-    if a.cmd == "pull":
-        _, rt = remote_tree(tok)
-        if not a.yes:
-            print("以下远程文件将覆盖本地（加 --yes 执行）：")
-            for p in sorted(rt): print("  ", p)
-            print(f"共 {len(rt)} 个；本地独有 {len(set(lf) - set(rt))} 个不会被删除")
-            return
-        for rel, sha in sorted(rt.items()):
-            data = api("GET", f"/repos/{REPO}/git/blobs/{sha}", tok=tok)
-            dest = os.path.join(SRC, rel.replace("/", os.sep))
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "wb") as f:
-                f.write(base64.b64decode(data["content"]))
-            print("pulled:", rel)
-        print("pull 完成")
-        return
-
-    _, rt = remote_tree(tok)
-    import hashlib
-    def lsha(p):
-        return hashlib.sha1(f"blob {os.path.getsize(p)}\0".encode() + open(p, "rb").read()).hexdigest()
-    changed = [rel for rel, p in lf.items() if rel not in rt or lsha(p) != rt[rel]]
-    removed = sorted(set(rt) - set(lf))
     if a.cmd == "status":
-        print("== 本地有改动/新增（可 push）==")
-        for p in sorted(changed): print("  M", p)
-        print("== 本地已删除（push 时会从远程移除）==")
+        rt, changed, removed = cnb_diff(lf)
+        print("== CNB 主仓库对比 ==")
+        print("-- 本地有改动/新增（可 push）--")
+        for p in changed: print("  M", p)
+        print("-- 本地已删除（pull --yes 时会删除本地；push 不会删远程）--")
         for p in removed: print("  D", p)
         if not changed and not removed: print("  （无差异）")
         return
 
-    # push
-    if not changed and not removed:
-        print("无差异，无需 push"); return
+    if a.cmd == "pull":
+        rt, changed, removed = cnb_diff(lf)
+        if not changed and not removed:
+            print("与 CNB main 无差异，无需 pull"); return
+        if not a.yes:
+            print(f"将覆盖 {len(changed)} 个、删除 {len(removed)} 个本地文件（加 --yes 执行）：")
+            for p in changed: print("  U", p)
+            for p in removed: print("  D", p)
+            return
+        cnb_pull(rt, lf)
+        print("pull 完成（以 CNB main 为准）")
+        return
+
+    # push：CNB 主仓库 → GitHub 镜像
+    rt, changed, removed = cnb_diff(lf)
+    if not changed:
+        print("与 CNB main 无差异，无需 push"); return
     if removed:
-        sys.exit("存在本地删除的文件：请先在 GitHub 网页确认或用 api 处理（脚本不做删除以防误删）")
-    # HEAD
-    try:
-        head = api("GET", f"/repos/{REPO}/commits/main", tok=tok)
-        base_tree, parents = head["commit"]["tree"]["sha"], [head["sha"]]
-    except Exception:
-        base_tree, parents = None, []
-    entries = []
-    for rel in changed:
-        entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob_sha(tok, lf[rel])})
-        print("staged:", rel)
-    body = {"tree": entries}
-    if base_tree: body["base_tree"] = base_tree
-    tree = api("POST", f"/repos/{REPO}/git/trees", body, tok=tok)
-    cb = {"message": a.message, "tree": tree["sha"]}
-    if parents: cb["parents"] = parents
-    c = api("POST", f"/repos/{REPO}/git/commits", cb, tok=tok)
-    if parents:
-        api("PATCH", f"/repos/{REPO}/git/refs/heads/main", {"sha": c["sha"]}, tok=tok)
-    else:
-        api("POST", f"/repos/{REPO}/git/refs", {"ref": "refs/heads/main", "sha": c["sha"]}, tok=tok)
-    print(f"push 完成：{len(changed)} 文件 → main @ {c['sha'][:8]}")
+        print(f"⚠️ 有 {len(removed)} 个文件本地已删除但远程仍在：{removed}")
+        print("   删除远程文件请到 CNB 网页操作，或先 pull --yes 恢复本地再整理")
+    print(f"推送 {len(changed)} 个变更文件到 CNB …")
+    cnb_push(a.message)
+    gh_mirror(changed, a.message)
 
 if __name__ == "__main__":
     main()

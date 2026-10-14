@@ -38,11 +38,20 @@ node ../qa_golden.mjs                          # 手算黄金数字回归（若�
 
 ## Git 协作流程
 
-- 仓库根 = `D:/hermeswork`，`力学教学平台/` 为子目录；commit 用中文描述，push 前必 diff
-- **分支约定**：`main` 可运行（build 门禁过了才准进）；功能分支 `feat/<实验名或特性>`；实验性改动不进 main
+- **主仓库（CNB）**：https://cnb.cool/mang07/mech-lab （私有；国内访问快，git push/pull 直推畅通）
+- **镜像（GitHub）**：https://github.com/LUOSHU07/mech-lab （私有；本机 git 端点被 schannel 干扰，只能走 api.github.com 镜像，尽力而为）
+- **统一用同步脚本**（自动完成 subtree 拆分 → CNB 直推 → GitHub 镜像）：
+
+```bash
+# 在 力学教学平台/ 目录下（CNB 用 ~/.cnb/token；GitHub 镜像需 gh CLI 已登录）
+python sync_github.py status          # 对比本地与 CNB 主仓库差异
+python sync_github.py push -m "说明"  # 推送变更（先过构建门禁！）
+python sync_github.py pull --yes      # 拉取 CNB main 覆盖本地（先 status！）
+```
+
 - **提交信息格式**：`<区域>: <做了什么>`，如 `physics: rampLaunch 落地反弹与射程锁定`
-- 远程仓库：**https://github.com/LUOSHU07/mech-lab**（私有；GitHub，经 gh CLI 凭据推送；历史由 hermeswork 子树拆分而来，仅含本项目）
-- 克隆：`git clone https://github.com/LUOSHU07/mech-lab.git`（协作者需被邀请为 Collaborator；国内网络慢可加镜像前缀 `https://ghfast.top/https://github.com/...` 仅限拉取）
+- **分支约定**：当前单 main 分支（脚本不支持分支）；实验性大改动先在本地副本完成、过门禁再 push
+- 协作者克隆：`git clone https://cnb.cool/mang07/mech-lab.git`（国内首选；需项目所有者在 CNB 上授予权限或开只读分享）
 
 ## 云端协作空间（多人多 Agent）
 
