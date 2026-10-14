@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  background: #f6f7f9;
+  color: #14201c;
+}
+
+input[type="range"] {
+  accent-color: #0e7c66;
+}

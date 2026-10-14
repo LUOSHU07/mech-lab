@@ -1,0 +1,20 @@
+{
+  "name": "力学实验室 MechLab",
+  "short_name": "力学实验室",
+  "description": "中学物理交互仿真实验室：12 个力学/电磁/近代物理实验，离线可用",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b3d33",
+  "theme_color": "#0e7c66",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
