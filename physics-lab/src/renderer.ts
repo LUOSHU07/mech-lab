@@ -366,6 +366,69 @@ function drawIncline(
   const st = engine.state;
   const time = st.kind === "freeFall" ? st.t : st.t;
   ctx.fillText(`t = ${time.toFixed(2)} s`, 12, 20);
+
+  // 能量徽标（右上角：守恒绿 / 耗散琥珀）
+  drawEnergyBadge(ctx, engine, view);
+}
+
+/** 能量守恒徽标：右上有意义的实验显示「守恒/耗散」+ 当前机械能 */
+function drawEnergyBadge(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const kind = engine.scenario.kind;
+  const p = engine.params;
+  const st = engine.state as unknown as { t: number } & Record<string, unknown>;
+  const g = (p.g as number) ?? engine.scenario.world.g;
+  let badge: { text: string; color: string; bg: string } | null = null;
+  if (kind === "spring") {
+    const E = 0.5 * (p.k as number) * (st.x as number) ** 2 + 0.5 * (p.m as number) * (st.v as number) ** 2;
+    const c = (p.c as number) ?? 0;
+    badge = c === 0
+      ? { text: `⚡ 机械能守恒 E=${E.toFixed(2)} J`, color: "#065f46", bg: "rgba(6,95,70,0.08)" }
+      : { text: `⏳ 阻尼耗散 E=${E.toFixed(2)} J（ζ=${(c / (2 * Math.sqrt((p.k as number) * (p.m as number)))).toFixed(2)}）`, color: "#92400e", bg: "rgba(146,64,14,0.08)" };
+  } else if (kind === "projectile") {
+    const m = p.m as number;
+    const E = 0.5 * m * ((st.vx as number) ** 2 + (st.vy as number) ** 2) + m * g * (st.y as number);
+    if (!(p.k as number)) {
+      badge = { text: `⚡ 飞行中机械能守恒 E=${E.toFixed(1)} J`, color: "#065f46", bg: "rgba(6,95,70,0.08)" };
+    } else if (!(st.landed as boolean)) {
+      badge = { text: `⏳ 空气阻力耗能 E=${E.toFixed(1)} J`, color: "#92400e", bg: "rgba(146,64,14,0.08)" };
+    }
+  } else if (kind === "collision") {
+    const pNow = (p.m1 as number) * (st.v1 as number) + (p.m2 as number) * (st.v2 as number);
+    if (st.collided as boolean) {
+      const ek = 0.5 * (p.m1 as number) * (st.v1 as number) ** 2 + 0.5 * (p.m2 as number) * (st.v2 as number) ** 2;
+      badge = p.e === 1
+        ? { text: `⚖ 动量守恒 p=${pNow.toFixed(2)}｜动能也守恒 Eₖ=${ek.toFixed(1)} J`, color: "#065f46", bg: "rgba(6,95,70,0.08)" }
+        : { text: `⚖ 动量守恒 p=${pNow.toFixed(2)}｜非弹性：动能损失 Δ=${((st.ekBefore as number) - ek).toFixed(1)} J`, color: "#92400e", bg: "rgba(146,64,14,0.08)" };
+    }
+  } else if (kind === "rampLaunch") {
+    const rolling = (p.mode as number) === 1;
+    const phase = st.phase as string;
+    const m = p.m as number;
+    if (phase === "sliding" && rolling) {
+      const h = p.h as number;
+      const s = st.s as number;
+      const y = h - s * Math.sin((p.theta as number) * Math.PI / 180);
+      const v = st.v as number;
+      const E = m * g * y + 0.5 * m * 1.4 * v * v; // 平动+转动（I=⅖mR² → 等效 1.4m）
+      badge = { text: `⚡ 滚动机械能守恒 E=${E.toFixed(1)} J`, color: "#065f46", bg: "rgba(6,95,70,0.08)" };
+    } else if (phase === "flying" && !(p.k as number)) {
+      const E = 0.5 * m * ((st.vx as number) ** 2 + (st.vy as number) ** 2) + m * g * (st.y as number);
+      badge = { text: `⚡ 飞行中机械能守恒 E=${E.toFixed(1)} J`, color: "#065f46", bg: "rgba(6,95,70,0.08)" };
+    }
+  }
+  if (!badge) return;
+  ctx.font = "bold 12px system-ui";
+  const w = ctx.measureText(badge.text).width + 20;
+  const x = view.width - w - 12;
+  ctx.fillStyle = badge.bg;
+  ctx.beginPath();
+  ctx.roundRect(x, 8, w, 22, 11);
+  ctx.fill();
+  ctx.strokeStyle = badge.color;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = badge.color;
+  ctx.fillText(badge.text, x + 10, 23);
 }
 
 function drawProjectile(

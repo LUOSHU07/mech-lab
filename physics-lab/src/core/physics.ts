@@ -258,7 +258,16 @@ export class Engine {
   params: Record<string, number>;
   state: SimState;
   running = false;
+  /** 用户倍速（App 每帧写入；慢放时被临时覆盖） */
   scale = 1;
+  /** 事件自动慢放开关（碰撞/反弹/击中等关键时刻自动 0.12×） */
+  autoSlow = true;
+  /** 当前慢放事件标签（HUD 显示用，null=未在慢放） */
+  eventTag: string | null = null;
+  /** 时间轴回放：历史快照（约 30Hz 记录，供 scrubber 拖动） */
+  history: SimState[] = [];
+  private slowUntil = -1;
+  private lastSnapT = -1;
   series: ChartSeries[] = [];
   private acc = 0;
   private lastPush = -1;
@@ -269,6 +278,31 @@ export class Engine {
     for (const p of scenario.params) this.params[p.key] = p.default;
     this.state = this.initialState();
     this.series = this.emptySeries();
+    this.history = [structuredClone(this.state)];
+  }
+
+  /** 是否处于自动慢放窗口 */
+  get slowActive(): boolean {
+    return this.autoSlow && (this.state as { t: number }).t < this.slowUntil;
+  }
+
+  /** 关键事件脉冲：进入慢放窗口（dur 为仿真秒，0.12× 下约 3s 实际时长） */
+  protected pulse(tag: string, dur = 0.35) {
+    this.eventTag = tag;
+    this.slowUntil = (this.state as { t: number }).t + dur;
+  }
+
+  /** 拖动时间轴到第 i 个快照（截断其后历史——回放后从该点继续仿真） */
+  seek(i: number) {
+    if (i < 0 || i >= this.history.length) return;
+    this.state = structuredClone(this.history[i]);
+    this.history = this.history.slice(0, i + 1);
+    this.lastSnapT = (this.state as { t: number }).t;
+    this.slowUntil = -1;
+    this.eventTag = null;
+    this.series = this.emptySeries();
+    this.lastPush = -1;
+    this.pushSeries();
   }
 
   private initialState(): SimState {
@@ -524,6 +558,10 @@ export class Engine {
     this.acc = 0;
     this.lastPush = -1;
     this.running = false;
+    this.history = [structuredClone(this.state)];
+    this.lastSnapT = -1;
+    this.slowUntil = -1;
+    this.eventTag = null;
   }
 
   setParam(key: string, value: number) {
@@ -675,10 +713,12 @@ export class Engine {
           st.eLoss += 0.5 * (impact * impact - (impact * rest) ** 2);
           st.vy = impact * rest;
           st.bounces += 1;
+          this.pulse(`第 ${st.bounces} 次落地反弹`, 0.3);
         } else {
           st.landed = true;
           st.sliding = mug > 0.01; // 有地面摩擦 → 继续滑行（多过程真实链）
-          if (!st.sliding) this.running = false;
+          if (st.sliding) this.pulse("落地 → 地面滑行", 0.3);
+          else this.running = false;
         }
       }
     } else {
@@ -731,6 +771,7 @@ export class Engine {
       st.ekBefore = ek;
       st.pAfter = m1 * st.v1 + m2 * st.v2;
       st.ekAfter = 0.5 * m1 * st.v1 ** 2 + 0.5 * m2 * st.v2 ** 2;
+      this.pulse("碰撞瞬间", 0.4); // 自动慢放：看清动量交换的瞬间
       // 位置修正：按质心比例推开重叠部分
       const overlap = -gap;
       st.x1 -= overlap * (m2 / (m1 + m2));
@@ -921,6 +962,7 @@ export class Engine {
         st.vy = 0;
         st.launchT = st.t;
         st.phase = "flying";
+        this.pulse("离开斜面瞬间", 0.3);
       }
       return;
     }
@@ -963,6 +1005,7 @@ export class Engine {
         st.eLoss += 0.5 * (impact * impact - (impact * rest) ** 2);
         st.vy = impact * rest;
         st.bounces += 1;
+        this.pulse(`第 ${st.bounces} 次落地反弹`, 0.3);
       } else {
         // 反弹结束 → 转地面滑行（μ>0 时），否则就地停
         if (mu > 0.01 && st.vx > 0.05) {
@@ -1089,16 +1132,25 @@ export class Engine {
     for (const s of this.series) cap(s.points);
   }
 
-  /** 固定步长循环：渲染帧率可变，仿真永远按 FIXED_DT 前进 */
+  /** 固定步长循环：渲染帧率可变，仿真永远按 FIXED_DT 前进；慢放窗口内倍率降到 0.12 */
   tick(dtReal: number) {
     if (!this.running) return;
-    this.acc += Math.min(dtReal, 0.1) * this.scale;
+    const eff = this.slowActive ? 0.12 : this.scale;
+    this.acc += Math.min(dtReal, 0.1) * eff;
     let n = 0;
     while (this.acc >= FIXED_DT && n < MAX_STEPS_PER_FRAME) {
       this.step(FIXED_DT);
+      // 时间轴快照：约 30Hz 记一份（上限 2700 份 = 90s 仿真）
+      const t = (this.state as { t: number }).t;
+      if (t - this.lastSnapT >= 1 / 30) {
+        this.history.push(structuredClone(this.state));
+        if (this.history.length > 2700) this.history.shift();
+        this.lastSnapT = t;
+      }
       this.acc -= FIXED_DT;
       n++;
     }
+    if (!this.slowActive && this.eventTag !== null) this.eventTag = null;
     this.pushSeries();
   }
 
@@ -1481,6 +1533,10 @@ export class Engine {
     const mBlk = this.scenario.kind === "bulletPlank" ? m + this.params.mb : m;
     st.t += dt;
     if (st.done) return;
+    // 子弹击中发生在 t=0（等效质量并入）：开局慢放，看清击中后的相对滑动
+    if (this.scenario.kind === "bulletPlank" && st.t <= FIXED_DT * 1.5) {
+      this.pulse("子弹击中木块瞬间", 0.3);
+    }
     const eps = 1e-4;
     const f1max = mu1 * mBlk * g;
     const f2max = mu2 * (mBlk + M) * g;
@@ -1570,6 +1626,7 @@ export class Engine {
       st.sRel = Math.min(Math.max(st.sRel, 0), PLANK_LEN);
       st.phase = "off";
       st.Xg = st.Xp + st.sRel + 0.2;
+      this.pulse("物块滑出木板", 0.3);
     } else if (st.Xp + st.sRel > 6.0 || st.Xp > 6.4) {
       st.done = true; // 超出画面
       this.running = false;

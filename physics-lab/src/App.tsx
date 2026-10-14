@@ -65,6 +65,10 @@ export default function App() {
   const engine = engineRef.current;
   const [running, setRunning] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [autoSlow, setAutoSlow] = useState(true);
+  const [slowTag, setSlowTag] = useState<string | null>(null);
+  const [histLen, setHistLen] = useState(1);
+  const [scrub, setScrub] = useState<number | null>(null);
   const [params, setParams] = useState<Record<string, number>>(() => defaultParams(SCENARIOS[0]));
   const [show, setShow] = useState({ forces: true, resultant: false, decompose: true });
   const [readout, setReadout] = useState<ReadoutLine[]>([]);
@@ -83,6 +87,11 @@ export default function App() {
   runningRef.current = running;
   speedRef.current = speed;
   showRef.current = show;
+
+  // 自动慢放开关 → 引擎
+  useEffect(() => {
+    engine.autoSlow = autoSlow;
+  }, [engine, autoSlow]);
 
   const view: View = {
     ox: 40,
@@ -118,6 +127,8 @@ export default function App() {
         lastRead = now;
         setReadout(engine.readout());
         setRunning(engine.running);
+        setSlowTag(engine.slowActive ? engine.eventTag : null);
+        setHistLen(engine.history.length);
       }
       raf = requestAnimationFrame(loop);
     };
@@ -342,7 +353,23 @@ export default function App() {
                     {s}×
                   </button>
                 ))}
+                <span className="w-px h-5 bg-slate-200 mx-1" />
+                <button
+                  onClick={() => setAutoSlow((v) => !v)}
+                  title="碰撞/反弹/击中等关键时刻自动 0.12× 慢放约 3 秒"
+                  className={`px-2 py-1 rounded text-xs border ${
+                    autoSlow ? "bg-amber-100 text-amber-800 border-amber-300" : "border-slate-300 text-slate-500"
+                  }`}
+                >
+                  🐢 自动慢放{autoSlow ? "开" : "关"}
+                </button>
               </div>
+              {slowTag && (
+                <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-1">
+                  <span className="animate-pulse">🐢</span>
+                  <span>慢放中：{slowTag}</span>
+                </div>
+              )}
             </div>
             <canvas
               ref={canvasRef}
@@ -351,6 +378,39 @@ export default function App() {
               style={{ aspectRatio: `${W} / ${H}` }}
               className="w-full rounded-lg border border-slate-100 bg-white"
             />
+            {histLen > 2 && (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="text-xs text-slate-500 shrink-0">⏪ 时间轴回放</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={histLen - 1}
+                  step={1}
+                  value={scrub ?? histLen - 1}
+                  onChange={(e) => {
+                    const i = Number(e.target.value);
+                    setScrub(i);
+                    engine.seek(i);
+                    setRunning(false);
+                    setReadout(engine.readout());
+                  }}
+                  className="w-full accent-[#0e7c66]"
+                />
+                <span className="text-xs font-mono text-slate-500 shrink-0 w-16 text-right">
+                  t={(engine.history[scrub ?? histLen - 1] as { t: number } | undefined)?.t.toFixed(2) ?? "0.00"}s
+                </span>
+                <button
+                  onClick={() => {
+                    setScrub(null);
+                    setRunning(true);
+                  }}
+                  className="text-xs px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50 shrink-0"
+                  title="从当前时间点继续仿真（其后旧时间线被覆盖）"
+                >
+                  从此继续 ▶
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">

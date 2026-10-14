@@ -49,6 +49,8 @@ python sync_github.py push -m "说明"  # 推送变更（先过构建门禁！�
 python sync_github.py pull --yes      # 拉取 CNB main 覆盖本地（先 status！）
 ```
 
+- **构建+测试门禁（push 前必过）**：`npm run build`（tsc -b + vite build）+ `npm run test:kernel`（20 个内核黄金数字用例，零依赖；新增内核特性必须补用例）
+
 - **提交信息格式**：`<区域>: <做了什么>`，如 `physics: rampLaunch 落地反弹与射程锁定`
 - **分支约定**：当前单 main 分支（脚本不支持分支）；实验性大改动先在本地副本完成、过门禁再 push
 - 协作者克隆：`git clone https://cnb.cool/mang07/mech-lab.git`（国内首选；需项目所有者在 CNB 上授予权限或开只读分享）
