@@ -37,7 +37,7 @@ def run(cmd, **kw):
 def local_files():
     out = {}
     for root, dirs, names in os.walk(SRC):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git")]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]  # 跳过一切点开头目录（.kc/.git/.vscode…）
         for n in names:
             if n.endswith(SKIP_EXT): continue
             p = os.path.join(root, n)
