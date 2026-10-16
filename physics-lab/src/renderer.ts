@@ -369,6 +369,9 @@ function drawIncline(
 
   // 能量徽标（右上角：守恒绿 / 耗散琥珀）
   drawEnergyBadge(ctx, engine, view);
+
+  // NOBOOK 式初态拖拽层（绿色速度箭头 + 🖐 提示，仅暂停 t=0 显示）
+  drawDragLayer(ctx, engine, view);
 }
 
 /** 能量守恒徽标：右上有意义的实验显示「守恒/耗散」+ 当前机械能 */
@@ -1717,4 +1720,156 @@ function drawMassEnergy(
   ctx.font = "bold 11px system-ui";
   ctx.fillText(`子核 ${(100 * daughterShare).toFixed(1)}%`, 48, barY + 11);
   ctx.fillText(`轻碎片 A₂=${A2} 分得 ${(100 * (1 - daughterShare)).toFixed(1)}%`, 44 + barW * daughterShare + 8, barY + 11);
+}
+
+// ================= NOBOOK 式画布直接操作（暂停态拖拽设初值） =================
+
+export interface DragAnchor {
+  id: string;
+  hitX: number;
+  hitY: number;
+  hitR: number;
+}
+
+const dclamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+const DRAGGABLE_KINDS = new Set(["freeFall", "projectile", "spring", "collision"]);
+
+/** 当前可拖拽的画布对象锚点（仅在初始态 t=0 且暂停时有意义） */
+export function dragAnchors(engine: Engine, view: View): DragAnchor[] {
+  const st = engine.state as { t: number };
+  if (engine.running || st.t > 1e-9 || !DRAGGABLE_KINDS.has(engine.scenario.kind)) return [];
+  const out: DragAnchor[] = [];
+  const kind = engine.scenario.kind;
+  if (kind === "freeFall") {
+    const s = engine.state as FreeFallState;
+    const ax = w2s(view, 2.4, 0)[0];
+    out.push({ id: "freefall.h0", hitX: ax, hitY: w2s(view, 0, s.yA)[1], hitR: 28 });
+  } else if (kind === "projectile") {
+    const s = engine.state as ProjectileState;
+    const [px, py] = w2s(view, 0, s.y);
+    out.push({ id: "projectile.h0", hitX: px, hitY: py, hitR: 28 });
+    out.push({ id: "projectile.v0", hitX: px + 24, hitY: py - 16, hitR: 34 });
+  } else if (kind === "spring") {
+    const s = engine.state as SpringState;
+    out.push({
+      id: "spring.x0",
+      hitX: w2s(view, s.x + 1.0, 0)[0],
+      hitY: view.oy - 70,
+      hitR: 32,
+    });
+  } else if (kind === "collision") {
+    const s = engine.state as CollisionState;
+    const { m1, m2 } = engine.params;
+    const c1 = w2s(view, s.x1, ballRadius(m1));
+    const c2 = w2s(view, s.x2, ballRadius(m2));
+    out.push({ id: "collision.x1", hitX: c1[0], hitY: c1[1], hitR: Math.max(22, ballRadius(m1) * view.ppm + 8) });
+    out.push({ id: "collision.x2", hitX: c2[0], hitY: c2[1], hitR: Math.max(22, ballRadius(m2) * view.ppm + 8) });
+  }
+  return out;
+}
+
+/** 命中检测：返回被按住的对象 */
+export function hitDrag(engine: Engine, view: View, sx: number, sy: number): DragAnchor | null {
+  let best: DragAnchor | null = null;
+  let bestD = Infinity;
+  for (const a of dragAnchors(engine, view)) {
+    const d = Math.hypot(sx - a.hitX, sy - a.hitY);
+    if (d <= a.hitR && d < bestD) {
+      best = a;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** 拖拽应用：指针画布坐标 → 参数新值（钳制在滑杆量程），返回 null 表示不适用 */
+export function applyDrag(
+  engine: Engine,
+  view: View,
+  anchorId: string,
+  sx: number,
+  sy: number,
+): { key: string; value: number } | null {
+  const def = (key: string) => engine.scenario.params.find((p) => p.key === key);
+  const wy = (view.oy - sy) / view.ppm;
+  const wx = (sx - view.ox) / view.ppm;
+  switch (anchorId) {
+    case "freefall.h0": {
+      const d = def("h0");
+      return d ? { key: "h0", value: dclamp(wy, d.min, d.max) } : null;
+    }
+    case "projectile.h0": {
+      const d = def("h0");
+      return d ? { key: "h0", value: dclamp(wy, d.min, d.max) } : null;
+    }
+    case "projectile.v0": {
+      const d = def("v0");
+      const px = w2s(view, 0, (engine.state as ProjectileState).y)[0];
+      return d ? { key: "v0", value: dclamp((sx - px) / 12, d.min, d.max) } : null;
+    }
+    case "spring.x0": {
+      const d = def("x0");
+      return d ? { key: "x0", value: dclamp(wx, d.min, d.max) } : null;
+    }
+    case "collision.x1": {
+      const d = def("x01");
+      const x2 = (engine.state as CollisionState).x2;
+      return d ? { key: "x01", value: dclamp(wx, d.min, Math.min(d.max, x2 - 0.5)) } : null;
+    }
+    case "collision.x2": {
+      const d = def("x02");
+      const x1 = (engine.state as CollisionState).x1;
+      return d ? { key: "x02", value: dclamp(wx, Math.max(d.min, x1 + 0.5), d.max) } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** 初态拖拽提示层：绿色速度箭头 + 操作提示（drawScene 末尾调用） */
+export function drawDragLayer(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as { t: number };
+  if (engine.running || st.t > 1e-9 || !DRAGGABLE_KINDS.has(engine.scenario.kind)) return;
+  const kind = engine.scenario.kind;
+
+  // NOBOOK 式绿色初速度箭头（平抛 / 碰撞）
+  if (kind === "projectile" || kind === "collision") {
+    const drawV = (bx: number, by: number, v: number, label: string) => {
+      if (Math.abs(v) < 0.05) return;
+      const len = v * 12;
+      ctx.strokeStyle = "#059669";
+      ctx.fillStyle = "#059669";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + len, by);
+      ctx.stroke();
+      drawArrowHead(ctx, bx + len, by, 0);
+      ctx.font = "bold 12px system-ui";
+      ctx.fillText(label, bx + (len >= 0 ? len + 6 : len - 6 - ctx.measureText(label).width), by - 8);
+    };
+    if (kind === "projectile") {
+      const s = engine.state as ProjectileState;
+      const [px, py] = w2s(view, 0, s.y);
+      drawV(px + 10, py - 16, engine.params.v0 as number, `v₀=${(engine.params.v0 as number).toFixed(1)} m/s`);
+    } else {
+      const s = engine.state as CollisionState;
+      const { m1, m2, v1, v2 } = engine.params;
+      const c1 = w2s(view, s.x1, ballRadius(m1));
+      const c2 = w2s(view, s.x2, ballRadius(m2));
+      drawV(c1[0] + ballRadius(m1) * view.ppm + 4, c1[1] - 18, v1 as number, `v₁=${(v1 as number).toFixed(1)}`);
+      drawV(c2[0] + ballRadius(m2) * view.ppm + 4, c2[1] - 18, v2 as number, `v₂=${(v2 as number).toFixed(1)}`);
+    }
+  }
+
+  const hints: Record<string, string> = {
+    freeFall: "🖐 暂停中：上下拖动小球改变下落高度",
+    projectile: "🖐 暂停中：拖小球改高度 · 拖绿箭头改初速度",
+    spring: "🖐 暂停中：左右拖动振子改变初始位移",
+    collision: "🖐 暂停中：拖小球改位置 · 拖绿箭头改初速度",
+  };
+  ctx.fillStyle = "#059669";
+  ctx.font = "12px system-ui";
+  ctx.fillText(hints[kind] ?? "", view.width - 300, view.height - 8);
 }

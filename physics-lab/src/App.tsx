@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Engine } from "./core/physics";
 import type { ReadoutLine, Scenario } from "./core/types";
 import { SCENARIOS } from "./scenarios";
-import { drawScene, type View } from "./renderer";
+import { drawScene, hitDrag, applyDrag, type View } from "./renderer";
 import { drawChart } from "./chart";
 import { MATERIALS, MATERIAL_OPTIONS, bodyMaterial } from "./materials";
 import { G_PRESETS } from "./scenarios";
@@ -89,6 +89,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const chartRef = useRef<HTMLCanvasElement>(null);
+  /** NOBOOK 式画布拖拽：当前按住的锚点 id（null=未拖拽） */
+  const dragRef = useRef<string | null>(null);
 
   const runningRef = useRef(running);
   const speedRef = useRef(speed);
@@ -215,6 +217,67 @@ export default function App() {
   function toggleFullscreen() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else document.documentElement.requestFullscreen().catch(() => {});
+  }
+
+  // ===== NOBOOK 式画布直接拖拽（仅暂停且 t=0 时可拖小球/箭头设初值）=====
+  /** 指针事件坐标 → 画布逻辑坐标（画布 CSS 宽与逻辑 W 不同需换算） */
+  function canvasPos(e: React.PointerEvent<HTMLCanvasElement>): [number, number] {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return [(e.clientX - rect.left) * (W / rect.width), (e.clientY - rect.top) * (H / rect.height)];
+  }
+
+  /** 把拖拽产生的参数写入引擎并重建初值（setParam 后必须 reset 才生效） */
+  function commitDrag(key: string, value: number) {
+    // 按滑杆步长取整，避免拖出 14.44017… 这类碎值
+    const step = scenario.params.find((p) => p.key === key)?.step ?? 0.1;
+    const snapped = Math.round(value / step) * step;
+    engine.setParam(key, snapped);
+    engine.reset();
+    setParams((prev) => ({ ...prev, [key]: snapped }));
+    setScrub(null);
+    setReadout(engine.readout());
+    const ctx = canvasRef.current?.getContext("2d");
+    if (ctx && canvasRef.current) {
+      ctx.setTransform(Math.min(window.devicePixelRatio || 1, 2), 0, 0, Math.min(window.devicePixelRatio || 1, 2), 0, 0);
+      drawScene(ctx, engine, view, show);
+    }
+  }
+
+  function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (runningRef.current) return;
+    const [x, y] = canvasPos(e);
+    const hit = hitDrag(engine, view, x, y);
+    if (!hit) return;
+    dragRef.current = hit.id;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const next = applyDrag(engine, view, hit.id, x, y);
+    if (next) commitDrag(next.key, next.value);
+    e.preventDefault();
+  }
+
+  function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const [x, y] = canvasPos(e);
+    if (dragRef.current) {
+      const next = applyDrag(engine, view, dragRef.current, x, y);
+      if (next) commitDrag(next.key, next.value);
+      return;
+    }
+    // 悬停提示：可拖对象上显示抓手光标
+    if (!runningRef.current) {
+      const hit = hitDrag(engine, view, x, y);
+      e.currentTarget.style.cursor = hit ? "grab" : "default";
+    }
+  }
+
+  function onCanvasPointerUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (dragRef.current) {
+      dragRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        /* 指针已释放，忽略 */
+      }
+    }
   }
 
   // 快捷键：空格 播放/暂停 · R 重置 · S 截图 · F 全屏
@@ -492,8 +555,12 @@ export default function App() {
               ref={canvasRef}
               width={W * Math.min(window.devicePixelRatio || 1, 2)}
               height={H * Math.min(window.devicePixelRatio || 1, 2)}
-              style={{ aspectRatio: `${W} / ${H}` }}
-              className="w-full rounded-lg border border-slate-100 bg-white"
+              style={{ aspectRatio: `${W} / ${H}`, touchAction: "none" }}
+              onPointerDown={onCanvasPointerDown}
+              onPointerMove={onCanvasPointerMove}
+              onPointerUp={onCanvasPointerUp}
+              onPointerCancel={onCanvasPointerUp}
+              className="w-full rounded-lg border border-slate-100 bg-white select-none"
             />
             {histLen > 2 && (
               <div className="mt-2 flex items-center gap-2">

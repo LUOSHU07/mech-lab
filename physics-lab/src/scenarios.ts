@@ -144,6 +144,8 @@ export const SCENARIOS: Scenario[] = [
       { key: "m2", label: "小球质量 m₂", min: 0.2, max: 4, step: 0.2, default: 2, unit: "kg" },
       { key: "v1", label: "初速度 v₁", min: -2, max: 5, step: 0.5, default: 3, unit: "m/s" },
       { key: "v2", label: "初速度 v₂", min: -2, max: 5, step: 0.5, default: -1, unit: "m/s" },
+      { key: "x01", label: "m₁ 初始位置", min: 0.2, max: 3.2, step: 0.1, default: 0.6, unit: "m" },
+      { key: "x02", label: "m₂ 初始位置", min: 0.6, max: 4.3, step: 0.1, default: 2.8, unit: "m" },
       { key: "e", label: "恢复系数 e", min: 0, max: 1, step: 0.1, default: 1 },
     ],
     questions: [

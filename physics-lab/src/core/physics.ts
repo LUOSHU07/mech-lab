@@ -344,8 +344,8 @@ export class Engine {
         return {
           kind: "collision",
           t: 0,
-          x1: 0.6,
-          x2: 2.8,
+          x1: p.x01 ?? 0.6,
+          x2: p.x02 ?? 2.8,
           v1: p.v1,
           v2: p.v2,
           collided: false,
