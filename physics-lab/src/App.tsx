@@ -8,6 +8,11 @@ import { MATERIALS, MATERIAL_OPTIONS, bodyMaterial } from "./materials";
 import { G_PRESETS } from "./scenarios";
 import { MEMORY, DEFAULT_MEMORY } from "./memory";
 import { parseProblem, type ParsedProblem } from "./parser";
+import WorkshopPanel from "./WorkshopPanel";
+import {
+  loadMyExps, persistMyExps, upsertMyExp, removeMyExp,
+  encodeShareCode, decodeShareCode, type StoredExp,
+} from "./workshop";
 
 const SPEEDS = [0.1, 0.25, 1];
 const W = 760;
@@ -78,6 +83,10 @@ export default function App() {
   /** 题目识别 */
   const [problemText, setProblemText] = useState("");
   const [parsed, setParsed] = useState<ParsedProblem | null>(null);
+  /** 实验工坊 */
+  const [myExps, setMyExps] = useState<StoredExp[]>(() => loadMyExps());
+  const [workshop, setWorkshop] = useState<{ open: boolean; editing: StoredExp | null }>({ open: false, editing: null });
+  const [toast, setToast] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const chartRef = useRef<HTMLCanvasElement>(null);
 
@@ -92,6 +101,13 @@ export default function App() {
   useEffect(() => {
     engine.autoSlow = autoSlow;
   }, [engine, autoSlow]);
+
+  // 轻提示自动消失
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const view: View = {
     ox: 40,
@@ -264,6 +280,107 @@ export default function App() {
           <div className="px-2 pt-1 pb-2 text-xs font-semibold text-slate-400 tracking-widest">
             📚 实验库
           </div>
+
+          {/* 我的实验（实验工坊产物） */}
+          <div className="mb-2.5">
+            <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">🧪 我的实验</div>
+            {myExps.length === 0 && (
+              <div className="px-2.5 py-1 text-[11px] text-slate-400 leading-relaxed">
+                还没有自定义实验——
+                <button
+                  onClick={() => setWorkshop({ open: true, editing: null })}
+                  className="text-[#0e7c66] underline underline-offset-2"
+                >
+                  去工坊创建
+                </button>
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {myExps.map((exp) => {
+                const active = exp.scenario.id === scenario.id;
+                return (
+                  <div key={exp.scenario.id} className={`group flex items-center rounded-md ${active ? "bg-[#0e7c66]" : "hover:bg-[#f2f7f5]"}`}>
+                    <button
+                      onClick={() => switchScenario(exp.scenario)}
+                      title={exp.scenario.title}
+                      className={`flex-1 min-w-0 text-left px-2.5 py-1.5 text-[13px] flex items-center gap-1.5 ${active ? "text-white font-medium" : "text-slate-700"}`}
+                    >
+                      <span className="shrink-0">{exp.icon}</span>
+                      <span className="truncate">{exp.scenario.title}</span>
+                    </button>
+                    <span className={`shrink-0 flex gap-0.5 pr-1 ${active ? "" : "opacity-0 group-hover:opacity-100"}`}>
+                      <button
+                        onClick={() => setWorkshop({ open: true, editing: exp })}
+                        title="编辑"
+                        className={`w-6 h-6 rounded text-[11px] ${active ? "text-white/80 hover:text-white" : "text-slate-400 hover:text-[#0e7c66]"}`}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        onClick={() => {
+                          const code = encodeShareCode(exp.scenario);
+                          navigator.clipboard?.writeText(code).then(
+                            () => setToast("分享码已复制，发给同学粘贴导入即可"),
+                            () => window.prompt("复制分享码：", code),
+                          );
+                        }}
+                        title="导出分享码"
+                        className={`w-6 h-6 rounded text-[11px] ${active ? "text-white/80 hover:text-white" : "text-slate-400 hover:text-[#0e7c66]"}`}
+                      >
+                        📤
+                      </button>
+                      <button
+                        onClick={() => {
+                          setMyExps((old) => {
+                            const next = removeMyExp(old, exp.scenario.id);
+                            persistMyExps(next);
+                            return next;
+                          });
+                          if (exp.scenario.id === scenario.id) engine.reset();
+                        }}
+                        title="删除"
+                        className={`w-6 h-6 rounded text-[11px] ${active ? "text-white/80 hover:text-white" : "text-slate-400 hover:text-red-500"}`}
+                      >
+                        🗑
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex gap-1.5 px-2 pt-1.5">
+              <button
+                onClick={() => setWorkshop({ open: true, editing: null })}
+                className="flex-1 text-[11px] px-2 py-1.5 rounded-md border border-[#0e7c66]/40 text-[#0e7c66] hover:bg-[#e1f5ee]"
+                title="不改代码自建实验：选模板→调参数→写问答"
+              >
+                ➕ 实验工坊
+              </button>
+              <button
+                onClick={() => {
+                  const code = window.prompt("粘贴实验分享码（MECH1. 开头）：");
+                  if (!code) return;
+                  const s = decodeShareCode(code);
+                  if (!s) {
+                    setToast("分享码无效或已损坏");
+                    return;
+                  }
+                  setMyExps((old) => {
+                    const next = upsertMyExp(old, { scenario: s, createdAt: Date.now(), icon: "🧪" });
+                    persistMyExps(next);
+                    return next;
+                  });
+                  switchScenario(s);
+                  setToast(`已导入：${s.title}`);
+                }}
+                className="flex-1 text-[11px] px-2 py-1.5 rounded-md border border-slate-300 text-slate-600 hover:bg-slate-50"
+                title="粘贴别人的分享码，把实验加到我的实验"
+              >
+                📥 导入
+              </button>
+            </div>
+          </div>
+
           {GROUPS.map((g) => (
             <div key={g.name} className="mb-2.5">
               <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">
@@ -677,9 +794,32 @@ export default function App() {
       </main>
 
       <footer className="text-center text-xs text-slate-400 pb-5 pt-1">
-        力学实验室 MechLab v1.0 · 固定步长 1/120s · 单位制 SI · 场景即数据（DSL）·
+        力学实验室 MechLab v1.1 · 固定步长 1/120s · 单位制 SI · 实验工坊 ·
         可安装离线使用（PWA）· 数据不出本机
       </footer>
+
+      {workshop.open && (
+        <WorkshopPanel
+          editing={workshop.editing}
+          onClose={() => setWorkshop({ open: false, editing: null })}
+          onSave={(exp) => {
+            setMyExps((old) => {
+              const next = upsertMyExp(old, exp);
+              persistMyExps(next);
+              return next;
+            });
+            setWorkshop({ open: false, editing: null });
+            switchScenario(exp.scenario);
+            setToast(`已保存：${exp.scenario.title}`);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-[#085041] text-white text-sm px-4 py-2 rounded-full shadow-lg">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
