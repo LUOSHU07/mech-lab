@@ -1,6 +1,6 @@
 // 物理内核黄金数字单测（零依赖）：先由 npm run test:kernel 用 tsc 编译 src/core → .kc，再跑本文件
 // 断言全部来自《开发进度》手算 QA 黄金数字；新增内核特性请在此追加用例
-import { Engine } from "../.kc/physics.js";
+import { Engine } from "../.kc/core/physics.js";
 import { SCENARIOS } from "../.kc/scenarios.js";
 
 let pass = 0;
@@ -114,6 +114,54 @@ console.log("⑦ ramp-01 纯滚动");
   run(e, 1.2);
   const st = run(e, 0.25);
   approx("滚动 v底=√(10gh/7)", st.v, Math.sqrt((10 * 9.8 * 1.5) / 7), 0.03);
+}
+
+// ---------- 8. pendulum-01 单摆（小角 T₀=2.007s / 测 g / 大角偏慢） ----------
+console.log("⑧ pendulum-01 单摆");
+{
+  const T0 = 2 * Math.PI * Math.sqrt(1 / 9.8);
+  approx("小角理论 T₀=2π√(L/g)", T0, 2.0071, 1e-3);
+  const e = new Engine(S["pendulum-01"]); // L=1, θ₀=12°, g=9.8
+  run(e, 6); // 跑约 3 个周期，过零法实测周期已稳定
+  approx("实测周期 ≈ 小角理论", e.state.period, T0, 0.02);
+  const gMeas = (4 * Math.PI ** 2 * 1) / e.state.period ** 2;
+  approx("测得 g=4π²L/T²", gMeas, 9.8, 0.12);
+  // 大摆角：θ₀=45°（0.785rad）周期应偏大 ≈ T₀(1+θ₀²/16)=1.0385T₀（setParam 后必须 reset 重建初态）
+  const e2 = new Engine(S["pendulum-01"]);
+  e2.setParam("theta0", 45);
+  e2.reset();
+  run(e2, 8);
+  isTrue("45° 大摆角周期偏大", e2.state.period > T0 * 1.02 && e2.state.period < T0 * 1.06,
+    `实测=${e2.state.period.toFixed(3)} vs 理论修正 ${(T0 * 1.0385).toFixed(3)}`);
+}
+// ---------- 9. orbit-01 卫星轨道（开普勒周期 / 坠毁 / 逃逸） ----------
+console.log("⑨ orbit-01 万有引力");
+{
+  const mu = 9.8 * 6.371e6 ** 2;
+  const r0 = 6.371e6 + 400 * 1000;
+  const T = 2 * Math.PI * Math.sqrt(r0 ** 3 / mu);
+  approx("理论 LEO 周期", T, 5549, 5);
+  const e = new Engine(S["orbit-01"]); // h=400km, k=1 圆轨道
+  const st = run(e, T); // 恰好一圈：位置应回到出发点（多跑 60s 会多转 ω·60≈0.068rad）
+  const back = Math.hypot(st.x - r0, st.y);
+  isTrue("圆轨道一周后回到出发点", back < 0.01 * r0, `偏差=${((back / r0) * 100).toFixed(3)}%`);
+  approx("一圈后高度保持", Math.hypot(st.x, st.y) - 6.371e6, 400000, 8000);
+  // k=0.9：发射偏慢 → 近地点钻进地球 → 坠毁（setParam 后 reset 重建初态）
+  const e2 = new Engine(S["orbit-01"]);
+  e2.setParam("k", 0.9);
+  e2.reset();
+  let s2 = e2.state, guard = 0;
+  e2.running = true;
+  while (s2.phase === "orbit" && guard++ < 120 * 7000) e2.stepOnce();
+  isTrue("k=0.9 坠毁", s2.phase === "crashed");
+  // k=1.45 ≥ √2：逃逸（setParam 后 reset 重建初态）
+  const e3 = new Engine(S["orbit-01"]);
+  e3.setParam("k", 1.45);
+  e3.reset();
+  let s3 = e3.state; guard = 0;
+  e3.running = true;
+  while (s3.phase === "orbit" && guard++ < 120 * 150000) e3.stepOnce();
+  isTrue("k=1.45 ≥√2 逃逸", s3.phase === "escaped");
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

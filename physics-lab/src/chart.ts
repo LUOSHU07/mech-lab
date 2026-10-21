@@ -16,14 +16,21 @@ export function drawChart(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
-  const all = series.flatMap((s) => s.points);
-  if (all.length < 2) {
+  // 零分配统计：不 flatMap 临时数组，直接遍历求总点数与窗口内 y 极值
+  let totalPoints = 0;
+  for (const s of series) totalPoints += s.points.length;
+  if (totalPoints < 2) {
     ctx.fillStyle = "#94a3b8";
     ctx.font = "13px system-ui";
     ctx.fillText("运行后这里显示实时曲线", padL + 8, height / 2);
     return;
   }
-  const tEnd = Math.max(all[all.length - 1].t, 1e-6);
+  let tEnd = 0;
+  for (const s of series) {
+    const pts = s.points;
+    if (pts.length > 0 && pts[pts.length - 1].t > tEnd) tEnd = pts[pts.length - 1].t;
+  }
+  tEnd = Math.max(tEnd, 1e-6);
   const tStart = Math.max(0, tEnd - windowSec);
   let yMin = Infinity;
   let yMax = -Infinity;

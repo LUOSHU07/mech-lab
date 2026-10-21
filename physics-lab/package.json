@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:kernel": "tsc src/core/physics.ts src/scenarios.ts --outDir .kc --module es2022 --target es2022 --skipLibCheck && node tests/kernel.test.mjs"
+    "test:kernel": "tsc src/core/physics.ts src/scenarios.ts --outDir .kc --rootDir src --module es2022 --target es2022 --skipLibCheck && node tests/kernel.test.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",

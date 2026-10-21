@@ -10,6 +10,11 @@ export const PLANE_LEN = 3.6;
 export const BELT_LEN = 6;
 /** 木板长度（m） */
 export const PLANK_LEN = 3;
+
+/** 地球半径（m）——轨道实验的地心系标尺 */
+export const EARTH_R = 6.371e6;
+/** 单摆悬点的世界坐标（m）：renderer 与拖拽共用同一锚点 */
+export const PENDULUM_PIVOT: [number, number] = [2.0, 3.8];
 /** 交变电场偏转：极板左端 x 与出口-荧光屏间距（m） */
 export const ALT_X0 = 0.25;
 export const ALT_SCREEN_GAP = 0.5;
@@ -158,6 +163,43 @@ export interface BulletPlankState {
   done: boolean;
 }
 
+/** 单摆：精确 sinθ 积分（大摆角不失真），实测周期由同向过零间隔给出 */
+export interface PendulumState {
+  kind: "pendulum";
+  t: number;
+  /** 摆角（rad），0 = 竖直平衡位置，右偏为正 */
+  theta: number;
+  /** 角速度（rad/s） */
+  omega: number;
+  /** 实测周期：最近两次同向（同向左摆）经过平衡位置的间隔 */
+  period: number | null;
+  private_lastSameCrossT: number | null;
+  private_prevTheta: number;
+}
+
+/** 卫星轨道：地心惯性系 2D（m/s），地球半径 R_E，地表重力 g 可换星球 */
+export interface OrbitState {
+  kind: "orbit";
+  t: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** 发射轨道半径 r0 = R_E + h（m） */
+  r0: number;
+  /** 圆轨道参考速度 √(μ/r0)（m/s） */
+  vCirc: number;
+  /** 由活力公式得半长轴（m），双曲线为 -1 */
+  sma: number;
+  /** 开普勒周期（s），逃逸轨道为 null */
+  period: number | null;
+  phase: "orbit" | "escaped" | "crashed";
+  trail: [number, number][];
+  private_lastTrailT: number;
+  /** 轨迹采样间隔（s）：按周期自适应 ≈ 周期/600 */
+  trailCadence: number;
+}
+
 export interface CircleState {
   kind: "verticalCircle";
   t: number;
@@ -221,6 +263,89 @@ export interface MassEnergyState {
   t: number;
 }
 
+/** ===== 教材实验包 ===== */
+
+/** 纸带分析：打点计时器（50Hz），小车匀加速拖纸带，逐差法求 a */
+export interface PaperTapeState {
+  kind: "paperTape";
+  t: number;
+  x: number;
+  v: number;
+  /** 打点位置序列（m），最多 24 个点 */
+  dots: number[];
+  private_lastDotT: number;
+}
+
+/** 验证牛顿第二定律：小车（m）+ 跨定滑轮沙桶（m0） */
+export interface Newton2State {
+  kind: "newton2";
+  t: number;
+  x: number;
+  v: number;
+  a: number;
+}
+
+/** 验证机械能守恒：重物拖纸带自由下落，比较 ΔEp=mgh 与 ΔEk=½mv² */
+export interface MechEnergyState {
+  kind: "mechEnergy";
+  t: number;
+  /** 下落距离（m） */
+  d: number;
+  v: number;
+  /** 打点位置（下落距离坐标），最多 24 个点 */
+  dots: number[];
+  private_lastDotT: number;
+}
+
+/** 验证动量守恒：气垫导轨两滑块一维碰撞（恢复系数 e） */
+export interface MomentumExpState {
+  kind: "momentumExp";
+  t: number;
+  x1: number;
+  x2: number;
+  v1: number;
+  v2: number;
+  phase: "before" | "after";
+  pBefore: number;
+  pAfter: number;
+  ekBefore: number;
+  ekAfter: number;
+}
+
+/** ===== 课堂演示包 ===== */
+
+/** 电梯超重失重：加速上升→匀速→减速→停，视重 N = m(g+a) 实时判定 */
+export interface ElevatorState {
+  kind: "elevator";
+  t: number;
+  y: number;
+  v: number;
+  /** 当前竖直加速度（向上为正） */
+  aEff: number;
+  phase: "accel" | "cruise" | "decel" | "done";
+}
+
+/** 机车恒功率启动：恒功率 a=(P/v−f)/m 或 恒加速度切换恒功率 */
+export interface EnginePowerState {
+  kind: "enginePower";
+  t: number;
+  x: number;
+  v: number;
+  a: number;
+  /** 当前牵引力 */
+  F: number;
+  phase: "constA" | "constP";
+}
+
+/** 机械波：绳上横波 y(x,t)=A·sin(2π(x/λ−ft))，探针质点演示"质点不随波迁移" */
+export interface WaveState {
+  kind: "wave";
+  t: number;
+  /** 探针质点（固定 x0）的位移与速度 */
+  probeY: number;
+  probeV: number;
+}
+
 export type SimState =
   | FreeFallState
   | InclineState
@@ -235,11 +360,29 @@ export type SimState =
   | EquivState
   | MassEnergyState
   | RampState
-  | BulletPlankState;
+  | BulletPlankState
+  | PendulumState
+  | OrbitState
+  | PaperTapeState
+  | Newton2State
+  | MechEnergyState
+  | MomentumExpState
+  | ElevatorState
+  | EnginePowerState
+  | WaveState;
 
 /** 球半径（m）——质量的立方根缩放，渲染与碰撞共用 */
 export function ballRadius(m: number): number {
   return 0.14 + 0.07 * Math.cbrt(m);
+}
+
+/** 逐差法求加速度（教材标准 6 段法）：a = [(Δx₄+Δx₅+Δx₆) − (Δx₁+Δx₂+Δx₃)] / (9T²) */
+export function tapeAccel(dots: number[], T: number): number | null {
+  if (dots.length < 7) return null;
+  const dx = (i: number) => dots[i + 1] - dots[i];
+  const late = dx(3) + dx(4) + dx(5);
+  const early = dx(0) + dx(1) + dx(2);
+  return (late - early) / (9 * T * T);
 }
 
 /** 大小速度格式化：≥10⁵ m/s 用科学计数（如核碎片速度） */
@@ -338,8 +481,73 @@ export class Engine {
           slideDist: 0,
           stopped: false,
         };
+      case "paperTape":
+        return { kind: "paperTape", t: 0, x: 0, v: p.v0, dots: [0], private_lastDotT: 0 };
+      case "newton2":
+        return { kind: "newton2", t: 0, x: 0, v: 0, a: 0 };
+      case "mechEnergy":
+        return { kind: "mechEnergy", t: 0, d: 0, v: 0, dots: [0], private_lastDotT: 0 };
+      case "momentumExp": {
+        const pb = p.m1 * p.v1 + p.m2 * p.v2;
+        return {
+          kind: "momentumExp",
+          t: 0,
+          x1: p.x01 ?? 0.6,
+          x2: p.x02 ?? 2.8,
+          v1: p.v1,
+          v2: p.v2,
+          phase: "before",
+          pBefore: pb,
+          pAfter: pb,
+          ekBefore: 0.5 * p.m1 * p.v1 * p.v1 + 0.5 * p.m2 * p.v2 * p.v2,
+          ekAfter: 0.5 * p.m1 * p.v1 * p.v1 + 0.5 * p.m2 * p.v2 * p.v2,
+        };
+      }
+      case "elevator":
+        return { kind: "elevator", t: 0, y: 0, v: 0, aEff: 0, phase: "accel" };
+      case "enginePower":
+        return { kind: "enginePower", t: 0, x: 0, v: 0, a: 0, F: 0, phase: p.mode === 0 ? "constP" : "constA" };
+      case "wave":
+        return { kind: "wave", t: 0, probeY: 0, probeV: 0 };
       case "spring":
         return { kind: "spring", t: 0, x: p.x0, v: 0 };
+      case "pendulum": {
+        const th0 = (p.theta0 * Math.PI) / 180;
+        return {
+          kind: "pendulum",
+          t: 0,
+          theta: th0,
+          omega: 0,
+          period: null,
+          private_lastSameCrossT: null,
+          private_prevTheta: th0,
+        };
+      }
+      case "orbit": {
+        const mu = p.g * EARTH_R * EARTH_R;
+        const r0 = EARTH_R + p.h * 1000;
+        const vCirc = Math.sqrt(mu / r0);
+        const v = p.k * vCirc;
+        const eps = (v * v) / 2 - mu / r0; // 比机械能
+        const sma = eps < 0 ? -mu / (2 * eps) : -1; // 活力公式；双曲线记 -1
+        const period = eps < 0 ? 2 * Math.PI * Math.sqrt(sma ** 3 / mu) : null;
+        return {
+          kind: "orbit",
+          t: 0,
+          x: r0,
+          y: 0,
+          vx: 0,
+          vy: v,
+          r0,
+          vCirc,
+          sma,
+          period,
+          phase: "orbit",
+          trail: [[r0, 0]],
+          private_lastTrailT: 0,
+          trailCadence: period !== null ? Math.max(period / 600, 0.5) : 20,
+        };
+      }
       case "collision":
         return {
           kind: "collision",
@@ -494,6 +702,16 @@ export class Engine {
           { label: "x 位移 (m)", color: "#0e7c66", points: [] },
           { label: "v 速度 (m/s)", color: "#1d4ed8", points: [] },
         ];
+      case "pendulum":
+        return [
+          { label: "θ 摆角 (°)", color: "#0e7c66", points: [] },
+          { label: "v 线速度 (m/s)", color: "#1d4ed8", points: [] },
+        ];
+      case "orbit":
+        return [
+          { label: "高度 h (km)", color: "#0e7c66", points: [] },
+          { label: "速度 v (km/s)", color: "#1d4ed8", points: [] },
+        ];
       case "collision":
         return [
           { label: "v₁ (m/s)", color: "#1d4ed8", points: [] },
@@ -549,6 +767,41 @@ export class Engine {
           { label: "v 物块+子弹 (m/s)", color: "#1d4ed8", points: [] },
           { label: "v 木板 (m/s)", color: "#b45309", points: [] },
         ];
+      case "paperTape":
+        return [
+          { label: "v 速度 (m/s)", color: "#1d4ed8", points: [] },
+          { label: "x 位移 (m)", color: "#0e7c66", points: [] },
+        ];
+      case "newton2":
+        return [
+          { label: "v 速度 (m/s)", color: "#1d4ed8", points: [] },
+          { label: "a 加速度 (m/s²)", color: "#dc2626", points: [] },
+        ];
+      case "mechEnergy":
+        return [
+          { label: "v 实测 (m/s)", color: "#1d4ed8", points: [] },
+          { label: "v 理论(无阻力) (m/s)", color: "#94a3b8", points: [] },
+        ];
+      case "momentumExp":
+        return [
+          { label: "v₁ (m/s)", color: "#1d4ed8", points: [] },
+          { label: "v₂ (m/s)", color: "#b45309", points: [] },
+        ];
+      case "elevator":
+        return [
+          { label: "视重 N (N)", color: "#0e7c66", points: [] },
+          { label: "v 速度 (m/s)", color: "#1d4ed8", points: [] },
+        ];
+      case "enginePower":
+        return [
+          { label: "v 速度 (m/s)", color: "#1d4ed8", points: [] },
+          { label: "a 加速度 (m/s²)", color: "#dc2626", points: [] },
+        ];
+      case "wave":
+        return [
+          { label: "探针位移 y (m)", color: "#0e7c66", points: [] },
+          { label: "探针速度 v (m/s)", color: "#1d4ed8", points: [] },
+        ];
     }
   }
 
@@ -581,6 +834,33 @@ export class Engine {
         break;
       case "spring":
         this.stepSpring(dt);
+        break;
+      case "pendulum":
+        this.stepPendulum(dt);
+        break;
+      case "orbit":
+        this.stepOrbit(dt);
+        break;
+      case "paperTape":
+        this.stepPaperTape(dt);
+        break;
+      case "newton2":
+        this.stepNewton2(dt);
+        break;
+      case "mechEnergy":
+        this.stepMechEnergy(dt);
+        break;
+      case "momentumExp":
+        this.stepMomentumExp(dt);
+        break;
+      case "elevator":
+        this.stepElevator(dt);
+        break;
+      case "enginePower":
+        this.stepEnginePower(dt);
+        break;
+      case "wave":
+        this.stepWave(dt);
         break;
       case "collision":
         this.stepCollision(dt);
@@ -745,6 +1025,181 @@ export class Engine {
     const a = (-k * st.x - c * st.v) / m;
     st.v += a * dt;
     st.x += st.v * dt;
+  }
+
+  /** 打点计时器节拍：每 1/f 秒在纸带上打一个点（while 吸收 dt 抖动不丢拍） */
+  private tapeDots(dots: number[], cap: number, coord: number) {
+    const st = this.state as unknown as { t: number; private_lastDotT: number };
+    const f = this.params.f as number;
+    while (st.t - st.private_lastDotT >= 1 / f) {
+      st.private_lastDotT += 1 / f;
+      if (dots.length < cap) dots.push(coord);
+      else return;
+    }
+  }
+
+  private stepPaperTape(dt: number) {
+    const st = this.state as PaperTapeState;
+    if (st.dots.length >= 24) return; // 纸带打满自动停
+    const { a, v0 } = this.params;
+    st.t += dt;
+    // 匀加速解析解（不用欧拉积分：逐差法教学要求数字干净，无积分滞后误差）
+    st.v = v0 + a * st.t;
+    st.x = v0 * st.t + 0.5 * a * st.t * st.t;
+    this.tapeDots(st.dots, 24, st.x);
+  }
+
+  private stepNewton2(dt: number) {
+    const st = this.state as Newton2State;
+    const { m, m0, mu, g } = this.params;
+    st.t += dt;
+    // 精确整体动力学：a = (m0·g − μmg)/(m+m0)；拉不动（驱动力≤最大静摩擦近似）则静止
+    const drive = m0 * g - mu * m * g;
+    st.a = drive > 0 ? drive / (m + m0) : 0;
+    st.v += st.a * dt;
+    st.x += st.v * dt;
+  }
+
+  private stepMechEnergy(dt: number) {
+    const st = this.state as MechEnergyState;
+    if (st.dots.length >= 24) return; // 纸带打满自动停
+    const { m, f0, g } = this.params;
+    st.t += dt;
+    const aNet = g - f0 / m; // 恒定阻力（限位孔摩擦）→ a = g − f0/m（解析解，无积分滞后）
+    st.v = aNet * st.t;
+    st.d = 0.5 * aNet * st.t * st.t;
+    this.tapeDots(st.dots, 24, st.d);
+  }
+
+  private stepMomentumExp(dt: number) {
+    const st = this.state as MomentumExpState;
+    const { m1, m2, e } = this.params;
+    st.t += dt;
+    st.x1 += st.v1 * dt;
+    st.x2 += st.v2 * dt;
+    if (st.phase === "before" && st.x2 - st.x1 <= 0.3) {
+      // 一维碰撞（恢复系数 e）：u1 = [m1v1+m2v2−e·m2(v1−v2)]/(m1+m2)
+      const v1 = st.v1;
+      const v2 = st.v2;
+      st.v1 = (m1 * v1 + m2 * v2 - e * m2 * (v1 - v2)) / (m1 + m2);
+      st.v2 = st.v1 + e * (v1 - v2);
+      st.phase = "after";
+      st.pAfter = m1 * st.v1 + m2 * st.v2;
+      st.ekAfter = 0.5 * m1 * st.v1 * st.v1 + 0.5 * m2 * st.v2 * st.v2;
+      this.pulse("滑块碰撞", 0.3);
+    }
+  }
+
+  private stepElevator(dt: number) {
+    const st = this.state as ElevatorState;
+    const { a1, t1 } = this.params;
+    st.t += dt;
+    if (st.phase === "accel") {
+      st.aEff = a1;
+      st.v += a1 * dt;
+      st.y += st.v * dt;
+      if (st.t >= t1) st.phase = "cruise";
+    } else if (st.phase === "cruise") {
+      st.aEff = 0;
+      st.y += st.v * dt;
+      if (st.t >= 2 * t1) st.phase = "decel";
+    } else if (st.phase === "decel") {
+      st.aEff = -a1;
+      st.v -= a1 * dt;
+      st.y += st.v * dt;
+      if (st.v <= 0) {
+        st.v = 0;
+        st.aEff = 0;
+        st.phase = "done";
+      }
+    } else {
+      st.aEff = 0;
+    }
+  }
+
+  private stepEnginePower(dt: number) {
+    const st = this.state as EnginePowerState;
+    const { mode, P, m, f, a0 } = this.params;
+    const Pw = P * 1e4; // 滑杆单位 ×10⁴ W → SI
+    st.t += dt;
+    if (mode === 0) {
+      // 恒功率：F = P/v（v→0 时钳制防炸），a = (F−f)/m，v→vmax = P/f
+      st.phase = "constP";
+      const vSafe = Math.max(st.v, 0.5);
+      st.F = Math.min(Pw / vSafe, 5 * f);
+    } else {
+      // 恒加速度启动：F = m·a0 + f 直到 v 达 P/(m·a0+f)，之后切恒功率
+      const vSwitch = Pw / (m * a0 + f);
+      if (st.phase === "constA" && st.v < vSwitch) {
+        st.F = m * a0 + f;
+      } else {
+        st.phase = "constP";
+        st.F = Math.min(Pw / Math.max(st.v, 0.5), 5 * f);
+      }
+    }
+    st.a = (st.F - f) / m;
+    st.v += st.a * dt;
+    if (st.v < 0) st.v = 0;
+    st.x += st.v * dt;
+  }
+
+  private stepWave(dt: number) {
+    const st = this.state as WaveState;
+    const { lambda, f, A } = this.params;
+    const PROBE_X = 3.0; // 探针质点固定位置（m）
+    st.t += dt;
+    const ph = (2 * Math.PI * (PROBE_X / lambda - f * st.t));
+    st.probeY = A * Math.sin(ph);
+    st.probeV = -A * 2 * Math.PI * f * Math.cos(ph);
+  }
+
+  private stepPendulum(dt: number) {
+    const st = this.state as PendulumState;
+    const { L, g } = this.params;
+    st.t += dt;
+    // 半隐式欧拉：α = -(g/L)·sinθ（精确非线性，大摆角不失真）
+    st.omega += (-(g / L) * Math.sin(st.theta)) * dt;
+    st.theta += st.omega * dt;
+    // 实测周期：同向（omega<0）经过平衡位置 θ 过零的间隔
+    if (st.private_prevTheta * st.theta <= 0 && st.private_prevTheta !== st.theta) {
+      if (st.omega < 0) {
+        if (st.private_lastSameCrossT !== null) st.period = st.t - st.private_lastSameCrossT;
+        st.private_lastSameCrossT = st.t;
+      }
+    }
+    st.private_prevTheta = st.theta;
+  }
+
+  private stepOrbit(dt: number) {
+    const st = this.state as OrbitState;
+    if (st.phase !== "orbit") return;
+    const mu = this.params.g * EARTH_R * EARTH_R;
+    st.t += dt;
+    // velocity Verlet（二阶辛积分）：半隐式欧拉对开普勒轨道一圈进动达 ~7%，不可用
+    let r = Math.hypot(st.x, st.y) || 1e-9;
+    let acc = -mu / (r * r * r);
+    st.vx += (acc * st.x * dt) / 2;
+    st.vy += (acc * st.y * dt) / 2;
+    st.x += st.vx * dt;
+    st.y += st.vy * dt;
+    r = Math.hypot(st.x, st.y) || 1e-9;
+    acc = -mu / (r * r * r);
+    st.vx += (acc * st.x * dt) / 2;
+    st.vy += (acc * st.y * dt) / 2;
+    if (r - st.private_lastTrailT >= st.trailCadence) {
+      st.trail.push([st.x, st.y]);
+      if (st.trail.length > 900) st.trail.shift();
+      st.private_lastTrailT = r;
+    }
+    if (r <= EARTH_R) {
+      st.phase = "crashed";
+      this.running = false;
+      this.pulse("卫星坠入大气层", 0.5);
+    } else if (r > 40 * EARTH_R) {
+      st.phase = "escaped";
+      this.running = false;
+      this.pulse("达到逃逸速度，飞离地球", 0.5);
+    }
   }
 
   private stepCollision(dt: number) {
@@ -1026,7 +1481,9 @@ export class Engine {
 
   private pushSeries() {
     const st = this.state;
-    if (st.t - this.lastPush < 1 / 30) return;
+    // 轨道尺度曲线放粗采样（1/30 s 采样在千秒轨道上没有意义）
+    const cadence = this.scenario.kind === "orbit" ? 5 : 1 / 30;
+    if (st.t - this.lastPush < cadence) return;
     this.lastPush = st.t;
     const cap = <T,>(arr: T[]) => {
       if (arr.length > SERIES_CAP) arr.splice(0, arr.length - SERIES_CAP);
@@ -1049,6 +1506,44 @@ export class Engine {
       case "spring":
         this.series[0].points.push({ t: st.t, y: st.x });
         this.series[1].points.push({ t: st.t, y: st.v });
+        break;
+      case "pendulum":
+        this.series[0].points.push({ t: st.t, y: (st.theta * 180) / Math.PI });
+        this.series[1].points.push({ t: st.t, y: st.omega * this.params.L });
+        break;
+      case "orbit":
+        this.series[0].points.push({ t: st.t, y: (Math.hypot(st.x, st.y) - EARTH_R) / 1000 });
+        this.series[1].points.push({ t: st.t, y: Math.hypot(st.vx, st.vy) / 1000 });
+        break;
+      case "paperTape":
+        this.series[0].points.push({ t: st.t, y: st.v });
+        this.series[1].points.push({ t: st.t, y: st.x });
+        break;
+      case "newton2":
+        this.series[0].points.push({ t: st.t, y: st.v });
+        this.series[1].points.push({ t: st.t, y: st.a });
+        break;
+      case "mechEnergy":
+        this.series[0].points.push({ t: st.t, y: st.v });
+        this.series[1].points.push({ t: st.t, y: Math.sqrt(2 * (this.params.g as number) * st.d) });
+        break;
+      case "momentumExp":
+        this.series[0].points.push({ t: st.t, y: st.v1 });
+        this.series[1].points.push({ t: st.t, y: st.v2 });
+        break;
+      case "elevator": {
+        const { m, g } = this.params;
+        this.series[0].points.push({ t: st.t, y: m * (g + st.aEff) });
+        this.series[1].points.push({ t: st.t, y: st.v });
+        break;
+      }
+      case "enginePower":
+        this.series[0].points.push({ t: st.t, y: st.v });
+        this.series[1].points.push({ t: st.t, y: st.a });
+        break;
+      case "wave":
+        this.series[0].points.push({ t: st.t, y: st.probeY });
+        this.series[1].points.push({ t: st.t, y: st.probeV });
         break;
       case "collision":
         this.series[0].points.push({ t: st.t, y: st.v1 });
@@ -1135,14 +1630,18 @@ export class Engine {
   /** 固定步长循环：渲染帧率可变，仿真永远按 FIXED_DT 前进；慢放窗口内倍率降到 0.12 */
   tick(dtReal: number) {
     if (!this.running) return;
-    const eff = this.slowActive ? 0.12 : this.scale;
+    // 轨道实验的时间尺度在千秒级：内置 240× 加速（LEO 一圈约 23s 实际时长），慢放仍生效
+    const ts = this.scenario.kind === "orbit" ? 240 : 1;
+    const eff = (this.slowActive ? 0.12 : this.scale) * ts;
     this.acc += Math.min(dtReal, 0.1) * eff;
     let n = 0;
+    // 轨道尺度快照放粗到 5 仿真秒一份（2700 份 ≈ 2.4 圈 LEO）
+    const snapCadence = this.scenario.kind === "orbit" ? 5 : 1 / 30;
     while (this.acc >= FIXED_DT && n < MAX_STEPS_PER_FRAME) {
       this.step(FIXED_DT);
       // 时间轴快照：约 30Hz 记一份（上限 2700 份 = 90s 仿真）
       const t = (this.state as { t: number }).t;
-      if (t - this.lastSnapT >= 1 / 30) {
+      if (t - this.lastSnapT >= snapCadence) {
         this.history.push(structuredClone(this.state));
         if (this.history.length > 2700) this.history.shift();
         this.lastSnapT = t;
@@ -1185,6 +1684,21 @@ export class Engine {
       out.push({ id: "spring", label: "F弹", vec: [-k * st.x, 0] });
       if (c > 0 && Math.abs(st.v) > 1e-6)
         out.push({ id: "drag", label: "f阻", vec: [-c * st.v, 0] });
+    } else if (this.scenario.kind === "pendulum") {
+      const { m, g, L } = this.params;
+      const st = this.state as PendulumState;
+      out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      // 绳张力 T = mg·cosθ + m·L·ω²（沿绳指向悬点）
+      const T = m * g * Math.cos(st.theta) + m * L * st.omega ** 2;
+      out.push({ id: "spring", label: "T张", vec: [(-T * Math.sin(st.theta)) / 1, (T * Math.cos(st.theta)) / 1] });
+    } else if (this.scenario.kind === "orbit") {
+      const st = this.state as OrbitState;
+      if (st.phase === "orbit") {
+        const mu = this.params.g * EARTH_R * EARTH_R;
+        const r = Math.hypot(st.x, st.y) || 1e-9;
+        const F = (this.params.m * mu) / (r * r);
+        out.push({ id: "gravity", label: "F引", vec: [(-F * st.x) / r, (-F * st.y) / r] });
+      }
     } else if (this.scenario.kind === "collision") {
       return []; // 碰撞力是瞬时冲力，用速度矢量与动量读数表达更准确
     } else if (this.scenario.kind === "conveyor") {
@@ -1334,6 +1848,35 @@ export class Engine {
       }
     } else if (this.scenario.kind === "massEnergy") {
       return []; // 质能计算用读数与示意图表达，无持续受力
+    } else if (this.scenario.kind === "paperTape") {
+      const { m, a, g } = this.params;
+      out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      out.push({ id: "normal", label: "N", vec: [0, m * g] });
+      out.push({ id: "friction", label: "F拉", vec: [m * a, 0] }); // 等效拉力 ma（含纸带阻力不计）
+    } else if (this.scenario.kind === "newton2") {
+      const { m, a, g } = this.params;
+      out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      out.push({ id: "normal", label: "N", vec: [0, m * g] });
+      out.push({ id: "friction", label: "T绳", vec: [m * a, 0] }); // T = ma（水平方向合力即绳拉力）
+    } else if (this.scenario.kind === "mechEnergy") {
+      const { m, f0, g } = this.params;
+      out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      if (f0 > 0) out.push({ id: "drag", label: "f阻", vec: [0, f0] }); // 恒定阻力（限位孔摩擦）
+    } else if (this.scenario.kind === "momentumExp") {
+      const { m1, g } = this.params;
+      out.push({ id: "gravity", label: "G", vec: [0, -m1 * g] });
+      out.push({ id: "normal", label: "N", vec: [0, m1 * g] }); // 气垫导轨：无摩擦（滑块 1 视角）
+    } else if (this.scenario.kind === "elevator") {
+      const { m, g } = this.params;
+      const st = this.state as ElevatorState;
+      out.push({ id: "gravity", label: "G", vec: [0, -m * g] });
+      out.push({ id: "normal", label: "N视", vec: [0, m * (g + st.aEff)] });
+    } else if (this.scenario.kind === "enginePower") {
+      const st = this.state as EnginePowerState;
+      out.push({ id: "friction", label: "f阻", vec: [-this.params.f, 0] });
+      out.push({ id: "resultant", label: "F牵", vec: [st.F, 0] });
+    } else if (this.scenario.kind === "wave") {
+      return []; // 波用波形图与探针读数表达，无受力矢量
     } else {
       const st = this.state as InclineState;
       const { theta, mu, m, g } = this.params;
@@ -1383,7 +1926,107 @@ export class Engine {
       ];
     }
     if (this.scenario.kind === "projectile") return this.readoutProjectile();
+    if (this.scenario.kind === "elevator") {
+      const st = this.state as ElevatorState;
+      const { m, g } = this.params;
+      const N = m * (g + st.aEff);
+      const ratio = N / (m * g);
+      const status = st.phase === "done" ? "已停" : ratio > 1.001 ? "⬆ 超重" : ratio < 0.999 ? "⬇ 失重" : "正常";
+      return [
+        { label: "阶段", value: st.phase === "accel" ? "加速上升" : st.phase === "cruise" ? "匀速" : st.phase === "decel" ? "减速上升" : "已停" },
+        { label: "视重 N", value: `${N.toFixed(1)} N` },
+        { label: "N/mg", value: `${ratio.toFixed(3)} 倍` },
+        { label: "状态", value: status },
+        { label: "v / 位移 y", value: `${st.v.toFixed(2)} m/s · ${st.y.toFixed(1)} m` },
+      ];
+    }
+    if (this.scenario.kind === "enginePower") {
+      const st = this.state as EnginePowerState;
+      const { P, f } = this.params;
+      const vmax = (P * 1e4) / f; // 滑杆单位 ×10⁴ W
+      return [
+        { label: "模式", value: st.phase === "constP" ? "恒功率 P" : "恒加速度 a₀" },
+        { label: "牵引力 F", value: `${st.F.toFixed(0)} N` },
+        { label: "v", value: `${st.v.toFixed(2)} m/s（${((st.v / vmax) * 100).toFixed(0)}% vmax）` },
+        { label: "a", value: `${st.a.toFixed(3)} m/s²` },
+        { label: "最大速度 vmax=P/f", value: `${vmax.toFixed(1)} m/s（${(vmax * 3.6).toFixed(0)} km/h）` },
+      ];
+    }
+    if (this.scenario.kind === "wave") {
+      const st = this.state as WaveState;
+      const { lambda, f, A } = this.params;
+      return [
+        { label: "波速 v = λf", value: `${(lambda * f).toFixed(2)} m/s` },
+        { label: "波长 λ / 周期 T", value: `${lambda.toFixed(2)} m · ${(1 / f).toFixed(2)} s` },
+        { label: "振幅 A", value: `${A.toFixed(2)} m` },
+        { label: "探针位移 y", value: `${st.probeY.toFixed(3)} m` },
+        { label: "探针速度 v", value: `${st.probeV.toFixed(3)} m/s` },
+      ];
+    }
+    if (this.scenario.kind === "paperTape") {
+      const st = this.state as PaperTapeState;
+      const { a, f } = this.params;
+      const T = 1 / f;
+      const aMeas = tapeAccel(st.dots, T);
+      const err = aMeas !== null && a > 0 ? ((aMeas - a) / a) * 100 : null;
+      return [
+        { label: "时间 t", value: `${st.t.toFixed(2)} s` },
+        { label: "速度 v", value: `${st.v.toFixed(3)} m/s` },
+        { label: "位移 x", value: `${st.x.toFixed(3)} m` },
+        { label: "打点数", value: `${st.dots.length} 个（T=${T.toFixed(3)} s）` },
+        { label: "逐差法 a测", value: aMeas !== null ? `${aMeas.toFixed(3)} m/s²` : "需 ≥7 个点" },
+        { label: "理论 a", value: `${a.toFixed(3)} m/s²` },
+        { label: "相对误差", value: err !== null ? `${err.toFixed(2)} %` : "—" },
+      ];
+    }
+    if (this.scenario.kind === "newton2") {
+      const st = this.state as Newton2State;
+      const { m, m0, mu, g } = this.params;
+      const F = m0 * g; // 近似：沙桶重力当拉力（要求 m0 ≪ m）
+      const aTheo = F / m;
+      const err = aTheo > 0 ? ((st.a - aTheo) / aTheo) * 100 : 0;
+      return [
+        { label: "时间 t", value: `${st.t.toFixed(2)} s` },
+        { label: "拉力 F≈m₀g", value: `${F.toFixed(3)} N` },
+        { label: "a 实测", value: `${st.a.toFixed(4)} m/s²` },
+        { label: "a 理论 F/m", value: `${aTheo.toFixed(4)} m/s²` },
+        { label: "偏差", value: `${err >= 0 ? "+" : ""}${err.toFixed(2)} %` },
+        { label: "v / x", value: `${st.v.toFixed(2)} m/s · ${st.x.toFixed(2)} m` },
+        { label: "提示", value: mu > 0 ? `未平衡摩擦（μ=${mu.toFixed(3)}，图线有横轴截距）` : "已平衡摩擦" },
+      ];
+    }
+    if (this.scenario.kind === "mechEnergy") {
+      const st = this.state as MechEnergyState;
+      const { m, g } = this.params;
+      const dEp = m * g * st.d;
+      const dEk = 0.5 * m * st.v * st.v;
+      const loss = dEp > 1e-9 ? ((dEp - dEk) / dEp) * 100 : 0;
+      return [
+        { label: "下落 h", value: `${st.d.toFixed(3)} m` },
+        { label: "v 实测（点速）", value: `${st.v.toFixed(3)} m/s` },
+        { label: "ΔEp = mgh", value: `${dEp.toFixed(4)} J` },
+        { label: "ΔEk = ½mv²", value: `${dEk.toFixed(4)} J` },
+        { label: "损失比例", value: `${loss.toFixed(2)} %` },
+        { label: "判定", value: st.dots.length < 7 ? "打点中…" : loss < 5 ? "✅ 误差<5%，守恒成立" : "⚠️ 误差偏大（阻力）" },
+      ];
+    }
+    if (this.scenario.kind === "momentumExp") {
+      const st = this.state as MomentumExpState;
+      const dp = st.pBefore !== 0 ? ((st.pAfter - st.pBefore) / Math.abs(st.pBefore)) * 100 : 0;
+      const dek = st.ekBefore > 1e-9 ? ((st.ekBefore - st.ekAfter) / st.ekBefore) * 100 : 0;
+      return [
+        { label: "阶段", value: st.phase === "before" ? "碰前" : "碰后" },
+        { label: "p 碰前 = m₁v₁+m₂v₂", value: `${st.pBefore.toFixed(4)} kg·m/s` },
+        { label: "p 碰后", value: `${st.pAfter.toFixed(4)} kg·m/s` },
+        { label: "Δp", value: `${dp >= 0 ? "+" : ""}${dp.toFixed(2)} %` },
+        { label: "Ek 碰前", value: `${st.ekBefore.toFixed(4)} J` },
+        { label: "Ek 碰后", value: `${st.ekAfter.toFixed(4)} J` },
+        { label: "Ek 损失", value: `${dek.toFixed(2)} %（e=${(this.params.e as number).toFixed(2)}）` },
+      ];
+    }
     if (this.scenario.kind === "spring") return this.readoutSpring();
+    if (this.scenario.kind === "pendulum") return this.readoutPendulum();
+    if (this.scenario.kind === "orbit") return this.readoutOrbit();
     if (this.scenario.kind === "collision") return this.readoutCollision();
     if (this.scenario.kind === "conveyor") return this.readoutConveyor();
     if (this.scenario.kind === "plank") return this.readoutPlank();
@@ -1499,6 +2142,90 @@ export class Engine {
             },
           ]
         : []),
+    ];
+  }
+
+  private readoutPendulum(): ReadoutLine[] {
+    const st = this.state as PendulumState;
+    const { L, g, theta0, m } = this.params;
+    const T0 = 2 * Math.PI * Math.sqrt(L / g);
+    const th0rad = (theta0 * Math.PI) / 180;
+    // 大摆角修正（二阶）：T ≈ T0·(1 + θ₀²/16)
+    const Tcorr = T0 * (1 + (th0rad * th0rad) / 16);
+    const T = m * g * Math.cos(st.theta) + m * L * st.omega ** 2;
+    const gMeas = st.period !== null ? (4 * Math.PI ** 2 * L) / st.period ** 2 : null;
+    return [
+      { label: "时间 t", value: `${st.t.toFixed(2)} s` },
+      { label: "摆角 θ", value: `${((st.theta * 180) / Math.PI).toFixed(1)} °` },
+      { label: "线速度 v=Lω", value: `${(st.omega * L).toFixed(2)} m/s` },
+      { label: "绳张力 T=mgcosθ+mLω²", value: `${T.toFixed(2)} N` },
+      { label: "小角理论周期 T₀=2π√(L/g)", value: `${T0.toFixed(3)} s` },
+      {
+        label: "大角修正周期",
+        value: theta0 > 15 ? `${Tcorr.toFixed(3)} s（θ₀=${theta0}° 偏大）` : `${Tcorr.toFixed(3)} s（θ₀≤15° 小角成立）`,
+      },
+      { label: "实测周期（过零法）", value: st.period !== null ? `${st.period.toFixed(3)} s` : "运行一个周期后显示" },
+      { label: "测得 g=4π²L/T²", value: gMeas !== null ? `${gMeas.toFixed(2)} m/s²（真实 g=${g}）` : "—" },
+      { label: "提示", value: "质量 m 不影响周期——试试改 m" },
+    ];
+  }
+
+  private readoutOrbit(): ReadoutLine[] {
+    const st = this.state as OrbitState;
+    const r = Math.hypot(st.x, st.y);
+    const h = (r - EARTH_R) / 1000;
+    const v = Math.hypot(st.vx, st.vy) / 1000;
+    const mu = this.params.g * EARTH_R * EARTH_R;
+    const v1 = Math.sqrt(mu / EARTH_R) / 1000; // 第一宇宙速度
+    const L2 = st.x * st.vy - st.y * st.vx; // 比角动量（z 分量）
+    const eps = (st.vx ** 2 + st.vy ** 2) / 2 - mu / r;
+    const e =
+      eps < 0
+        ? Math.sqrt(Math.max(0, 1 + (2 * eps * L2 * L2) / (mu * mu)))
+        : Math.sqrt(1 + (2 * eps * L2 * L2) / (mu * mu));
+    const sma = eps < 0 ? -mu / (2 * eps) : NaN;
+    const rp = sma > 0 ? sma * (1 - e) : NaN;
+    const ra = sma > 0 ? sma * (1 + e) : NaN;
+    const period = st.period;
+    const fmtKm = (x: number) => `${(x / 1000).toFixed(0)} km`;
+    const kindText =
+      st.phase === "crashed"
+        ? "已坠毁（近地点进入地球）"
+        : st.phase === "escaped"
+          ? "已逃逸（≥第二宇宙速度）"
+          : st.sma < 0
+            ? "双曲线（将逃逸）"
+            : Math.abs(st.vy - st.vCirc) < st.vCirc * 0.02 && e < 0.05
+              ? "圆轨道"
+              : e < 0.6
+                ? "椭圆轨道"
+                : "大偏心率椭圆";
+    const T = period !== null ? 2 * Math.PI * Math.sqrt(sma ** 3 / mu) : NaN;
+    return [
+      { label: "时间 t", value: `${st.t.toFixed(0)} s${st.phase === "orbit" ? "" : "（已结束）"}` },
+      { label: "当前高度 h", value: `${h.toFixed(0)} km（发射 ${((st.r0 - EARTH_R) / 1000).toFixed(0)} km）` },
+      { label: "当前速度 v", value: `${v.toFixed(2)} km/s（圆轨道参考 ${(st.vCirc / 1000).toFixed(2)}）` },
+      { label: "轨道类型", value: kindText },
+      {
+        label: "半长轴 a / 偏心率 e",
+        value: Number.isFinite(sma) ? `${(sma / 1000).toFixed(0)} km / ${e.toFixed(3)}` : "双曲线（a<0）",
+      },
+      ...(st.phase !== "escaped" && Number.isFinite(sma)
+        ? [
+            { label: "近地点 rp", value: fmtKm(rp) },
+            { label: "远地点 ra", value: fmtKm(ra) },
+          ]
+        : []),
+      {
+        label: "开普勒周期 T=2π√(a³/μ)",
+        value: Number.isFinite(T)
+          ? T > 7200
+            ? `${(T / 3600).toFixed(2)} h`
+            : `${(T / 60).toFixed(1)} min`
+          : "—（逃逸轨道无周期）",
+      },
+      { label: "第一宇宙速度 √(GM/R)", value: `${v1.toFixed(2)} km/s（最大环绕速度）` },
+      { label: "提示", value: "质量 m 不影响轨道——试试改 m" },
     ];
   }
 

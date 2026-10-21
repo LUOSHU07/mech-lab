@@ -31,7 +31,18 @@ export type ExperimentKind =
   | "equivGravity"
   | "massEnergy"
   | "rampLaunch"
-  | "bulletPlank";
+  | "bulletPlank"
+  | "pendulum"
+  | "orbit"
+  /** 教材实验包 */
+  | "paperTape"
+  | "newton2"
+  | "mechEnergy"
+  | "momentumExp"
+  /** 课堂演示包 */
+  | "elevator"
+  | "enginePower"
+  | "wave";
 
 export interface Scenario {
   id: string;

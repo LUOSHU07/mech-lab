@@ -9,18 +9,29 @@ import type {
   FreeFallState,
   InclineState,
   MassEnergyState,
+  MechEnergyState,
+  MomentumExpState,
+  Newton2State,
+  OrbitState,
+  PaperTapeState,
+  PendulumState,
   PlankState,
   ProjectileState,
   RampState,
   SelectorState,
   SpringState,
+  ElevatorState,
+  EnginePowerState,
+  WaveState,
 } from "./core/physics";
 import {
   ALT_SCREEN_GAP,
   ALT_X0,
   BELT_LEN,
+  EARTH_R,
   PLANE_LEN,
   PLANK_LEN,
+  PENDULUM_PIVOT,
   altCenterY,
   ballRadius,
 } from "./core/physics";
@@ -152,20 +163,22 @@ function drawGrid(ctx: CanvasRenderingContext2D, v: View) {
       ctx.stroke();
     }
   }
-  // 主网格（1 单位）
+  // 主网格（1 单位）——轨道实验 ppm 为 1e-6 量级，网格无意义必须跳过（否则死循环）
   ctx.strokeStyle = "#e2e8f0";
   const step = v.ppm;
-  for (let x = v.ox; x <= v.width; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, v.height);
-    ctx.stroke();
-  }
-  for (let y = v.oy; y >= 0; y -= step) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(v.width, y);
-    ctx.stroke();
+  if (step >= 4) {
+    for (let x = v.ox; x <= v.width; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, v.height);
+      ctx.stroke();
+    }
+    for (let y = v.oy; y >= 0; y -= step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(v.width, y);
+      ctx.stroke();
+    }
   }
   // 地面
   ctx.strokeStyle = "#94a3b8";
@@ -230,6 +243,466 @@ function drawFreeFall(
       drawForceVector(ctx, pb, forces[0].vec, "#1d4ed8", pxPerN, "G");
     }
   }
+}
+
+/** ===== 教材实验包绘图 ===== */
+
+function drawCarBlock(ctx: CanvasRenderingContext2D, cx: number, cy: number, w: number, h: number, label: string) {
+  ctx.fillStyle = "#0e7c66";
+  ctx.beginPath();
+  ctx.roundRect(cx, cy - h, w, h, 4);
+  ctx.fill();
+  // 车轮
+  ctx.fillStyle = "#334155";
+  ctx.beginPath();
+  ctx.arc(cx + w * 0.22, cy, 4, 0, Math.PI * 2);
+  ctx.arc(cx + w * 0.78, cy, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(label, cx + w / 2 - ctx.measureText(label).width / 2, cy - h / 2 + 4);
+}
+
+function drawPaperTape(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as PaperTapeState;
+  const ppm = view.ppm;
+  const stripY = view.oy - 44;
+  const startX = view.ox + 66;
+  const carX = startX + st.x * ppm;
+
+  // 打点计时器
+  ctx.fillStyle = "#475569";
+  ctx.beginPath();
+  ctx.roundRect(startX - 52, stripY - 16, 44, 32, 4);
+  ctx.fill();
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "10px system-ui";
+  ctx.fillText("计时器", startX - 46, stripY + 3);
+
+  // 纸带
+  const tapeEnd = Math.max(carX, startX);
+  ctx.fillStyle = "#f5f0e6";
+  ctx.fillRect(startX, stripY - 9, tapeEnd - startX, 18);
+  ctx.strokeStyle = "#d6cfc0";
+  ctx.strokeRect(startX, stripY - 9, tapeEnd - startX, 18);
+
+  // 打点序列 + 前 6 段间距标注
+  ctx.fillStyle = "#1e293b";
+  for (let i = 0; i < st.dots.length; i++) {
+    const px = startX + st.dots[i] * ppm;
+    ctx.beginPath();
+    ctx.arc(px, stripY, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#b45309";
+  ctx.font = "10px system-ui";
+  for (let i = 0; i < Math.min(6, st.dots.length - 1); i++) {
+    const a = startX + st.dots[i] * ppm;
+    const b = startX + st.dots[i + 1] * ppm;
+    ctx.fillText(`Δx${i + 1}`, (a + b) / 2 - 10, stripY - 14);
+  }
+
+  // 小车（在纸带右端）
+  drawCarBlock(ctx, carX - 46, view.oy - 8, 52, 26, "m");
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px system-ui";
+  ctx.fillText(`x=${st.x.toFixed(2)}m  v=${st.v.toFixed(2)}m/s`, carX - 60, stripY - 34);
+  ctx.fillText(`已打 ${st.dots.length}/24 点`, view.width - 130, view.oy - 8);
+}
+
+function drawNewton2(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as Newton2State;
+  const ppm = view.ppm;
+  const pulleyX = view.width - 52;
+  const carW = 62;
+  const carX = Math.min(view.ox + 8 + st.x * ppm, pulleyX - carW - 60);
+  const tableY = view.oy - 4;
+
+  // 定滑轮 + 桌沿支架
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(pulleyX + 12, tableY - 14, 12, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(pulleyX + 12, tableY - 26);
+  ctx.lineTo(pulleyX + 12, tableY);
+  ctx.stroke();
+
+  // 绳：车 → 滑轮 → 沙桶
+  const carTopY = tableY - 20;
+  ctx.strokeStyle = "#64748b";
+  ctx.beginPath();
+  ctx.moveTo(carX + carW, carTopY);
+  ctx.lineTo(pulleyX + 12, tableY - 26);
+  ctx.stroke();
+  const bucketDrop = Math.min(st.x * ppm, 210);
+  const bucketY = tableY - 26 + bucketDrop;
+  ctx.beginPath();
+  ctx.moveTo(pulleyX + 12, tableY - 26);
+  ctx.lineTo(pulleyX + 12, bucketY - 20);
+  ctx.stroke();
+
+  // 沙桶
+  ctx.fillStyle = "#b45309";
+  ctx.beginPath();
+  ctx.moveTo(pulleyX + 4, bucketY - 18);
+  ctx.lineTo(pulleyX + 20, bucketY - 18);
+  ctx.lineTo(pulleyX + 16, bucketY);
+  ctx.lineTo(pulleyX + 8, bucketY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.font = "11px system-ui";
+  ctx.fillText("m₀", pulleyX + 6, bucketY - 6);
+
+  // 小车
+  drawCarBlock(ctx, carX, tableY, carW, 22, "m");
+  ctx.fillStyle = "#475569";
+  ctx.font = "12px system-ui";
+  ctx.fillText(`x=${st.x.toFixed(2)}m  v=${st.v.toFixed(2)}m/s`, view.ox + 6, tableY - 34);
+  ctx.fillText(`a=${st.a.toFixed(3)}m/s²  F≈m₀g`, view.ox + 6, tableY + 18);
+}
+
+function drawMechEnergy(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as MechEnergyState;
+  const ppm = view.ppm;
+  const tapeX = view.ox + 130;
+  const topY = 34;
+
+  // 打点计时器（上）
+  ctx.fillStyle = "#475569";
+  ctx.beginPath();
+  ctx.roundRect(tapeX - 56, topY - 20, 46, 30, 4);
+  ctx.fill();
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "10px system-ui";
+  ctx.fillText("计时器", tapeX - 50, topY - 1);
+
+  // 竖直纸带
+  const weightY = topY + st.d * ppm;
+  ctx.fillStyle = "#f5f0e6";
+  ctx.fillRect(tapeX - 7, topY, 14, Math.max(weightY - topY, 2));
+  ctx.strokeStyle = "#d6cfc0";
+  ctx.strokeRect(tapeX - 7, topY, 14, Math.max(weightY - topY, 2));
+
+  // 打点序列
+  ctx.fillStyle = "#1e293b";
+  for (let i = 0; i < st.dots.length; i++) {
+    const py = topY + st.dots[i] * ppm;
+    ctx.beginPath();
+    ctx.arc(tapeX, py, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 点序号标注（每 5 个点标一次）
+  ctx.fillStyle = "#b45309";
+  ctx.font = "10px system-ui";
+  for (let i = 0; i < st.dots.length; i += 5) {
+    ctx.fillText(`${i}`, tapeX + 12, topY + st.dots[i] * ppm + 3);
+  }
+
+  // 重物
+  const r = 14;
+  ctx.fillStyle = "#1d4ed8";
+  ctx.beginPath();
+  ctx.arc(tapeX, weightY + r + 8, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 11px system-ui";
+  ctx.fillText("m", tapeX - 4, weightY + r + 12);
+
+  // 高度标尺
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(tapeX - 90, topY);
+  ctx.lineTo(tapeX - 90, weightY);
+  ctx.moveTo(tapeX - 96, topY);
+  ctx.lineTo(tapeX - 84, topY);
+  ctx.moveTo(tapeX - 96, weightY);
+  ctx.lineTo(tapeX - 84, weightY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#475569";
+  ctx.fillText(`h=${st.d.toFixed(3)}m`, tapeX - 118, (topY + weightY) / 2);
+
+  // 右侧对比条：ΔEp vs ΔEk
+  const { m, g } = engine.params;
+  const dEp = m * g * st.d;
+  const dEk = 0.5 * m * st.v * st.v;
+  const maxE = Math.max(dEp, 1e-9);
+  const barX = view.width - 150;
+  const barMax = 260;
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#1d4ed8";
+  ctx.fillRect(barX, view.oy - (dEp / maxE) * barMax, 44, (dEp / maxE) * barMax);
+  ctx.fillText("ΔEp=mgh", barX - 6, view.oy + 14);
+  ctx.fillStyle = "#0e7c66";
+  ctx.fillRect(barX + 66, view.oy - (dEk / maxE) * barMax, 44, (dEk / maxE) * barMax);
+  ctx.fillText("ΔEk=½mv²", barX + 52, view.oy + 14);
+  ctx.fillStyle = "#64748b";
+  ctx.fillText(`v=${st.v.toFixed(2)}m/s`, barX + 40, 40);
+}
+
+function drawMomentumExp(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as MomentumExpState;
+  const ppm = view.ppm;
+  const trackY = view.oy - 30;
+  const gw = 34; // 滑块宽
+  const x1 = view.ox + st.x1 * ppm;
+  const x2 = view.ox + st.x2 * ppm;
+
+  // 气垫导轨 + 喷气孔
+  ctx.fillStyle = "#cbd5e1";
+  ctx.beginPath();
+  ctx.roundRect(view.ox - 10, trackY, view.width - view.ox - 40, 10, 4);
+  ctx.fill();
+  ctx.fillStyle = "#94a3b8";
+  for (let px = view.ox; px < view.width - 60; px += 26) {
+    ctx.beginPath();
+    ctx.arc(px, trackY + 5, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 滑块
+  const drawGlider = (px: number, color: string, label: string, v: number) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(px - gw / 2, trackY - 26, gw, 26, 5);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px system-ui";
+    ctx.fillText(label, px - 8, trackY - 9);
+    ctx.fillStyle = "#475569";
+    ctx.font = "12px system-ui";
+    ctx.fillText(`v=${v.toFixed(2)}`, px - 20, trackY - 34);
+  };
+  drawGlider(x1, "#1d4ed8", "m₁", st.v1);
+  drawGlider(x2, "#b45309", "m₂", st.v2);
+
+  // 数据记录卡（碰撞前后）
+  const cardX = view.width - 236;
+  const cardY = 30;
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, 216, 96, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(st.phase === "before" ? "碰撞前（等待…）" : "碰撞发生 ✓", cardX + 12, cardY + 20);
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#334155";
+  ctx.fillText(`p前 = ${st.pBefore.toFixed(4)} kg·m/s`, cardX + 12, cardY + 40);
+  ctx.fillText(`p后 = ${st.pAfter.toFixed(4)} kg·m/s`, cardX + 12, cardY + 57);
+  ctx.fillText(`Ek前 = ${st.ekBefore.toFixed(4)} J`, cardX + 12, cardY + 76);
+  ctx.fillStyle = st.phase === "after" ? "#0e7c66" : "#94a3b8";
+  ctx.fillText(`Ek后 = ${st.ekAfter.toFixed(4)} J`, cardX + 12, cardY + 93);
+}
+
+function drawElevator(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as ElevatorState;
+  const { m, g } = engine.params;
+  const N = m * (g + st.aEff);
+  const shaftX = view.width / 2 - 55;
+  const shaftTop = 24;
+  const shaftBottom = view.oy;
+  const carH = 92;
+
+  // 井道
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(shaftX, shaftTop, 110, shaftBottom - shaftTop);
+  // 楼层线
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1;
+  for (let fy = shaftBottom - 60; fy > shaftTop; fy -= 60) {
+    ctx.beginPath();
+    ctx.moveTo(shaftX, fy);
+    ctx.lineTo(shaftX + 110, fy);
+    ctx.stroke();
+  }
+
+  // 轿厢（y 向上为正 → 屏幕向上移动）
+  const carY = shaftBottom - carH - Math.min(st.y * view.ppm, shaftBottom - shaftTop - carH - 4);
+  ctx.fillStyle = "#0e7c66";
+  ctx.beginPath();
+  ctx.roundRect(shaftX + 5, carY, 100, carH, 6);
+  ctx.fill();
+
+  // 轿厢内：弹簧秤吊砝码（长度 ∝ N）
+  const nRatio = N / (m * g);
+  const springLen = Math.max(14, Math.min(44, 26 * nRatio - 4));
+  const sx = shaftX + 55;
+  const sy0 = carY + 8;
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) {
+    const yy = sy0 + (springLen * i) / 6;
+    ctx.lineTo(sx + (i % 2 === 0 ? -5 : 5), yy);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  const massY = sy0 + springLen;
+  ctx.fillStyle = "#fbbf24";
+  ctx.fillRect(sx - 12, massY, 24, 18);
+  ctx.fillStyle = "#78350f";
+  ctx.font = "bold 11px system-ui";
+  ctx.fillText(`${N.toFixed(0)}N`, sx - 13, massY + 13);
+
+  // 人在秤旁
+  ctx.fillStyle = "#e2e8f0";
+  ctx.beginPath();
+  ctx.arc(shaftX + 24, carY + 26, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(shaftX + 19, carY + 35, 10, 24);
+
+  // 状态徽标
+  const status =
+    st.phase === "done" ? "已到站" : nRatio > 1.001 ? "⬆ 超重" : nRatio < 0.999 ? "⬇ 失重" : "匀速 · 正常";
+  ctx.fillStyle = nRatio > 1.001 ? "#dc2626" : nRatio < 0.999 ? "#2563eb" : "#475569";
+  ctx.font = "bold 15px system-ui";
+  ctx.fillText(status, shaftX + 130, carY + 30);
+  ctx.fillStyle = "#475569";
+  ctx.font = "12px system-ui";
+  ctx.fillText(`N = m(g+a) = ${N.toFixed(1)} N`, shaftX + 130, carY + 52);
+  ctx.fillText(`a = ${st.aEff.toFixed(2)} m/s²`, shaftX + 130, carY + 72);
+  ctx.fillText(`v = ${st.v.toFixed(2)} m/s`, shaftX + 130, carY + 92);
+}
+
+function drawEnginePower(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = st0(engine) as EnginePowerState;
+  const roadY = view.oy - 14;
+  // 路面 + 滚动标线（车固定在屏幕，路面以 v 后退 → 无限公路感）
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillRect(0, roadY, view.width, 16);
+  ctx.fillStyle = "#94a3b8";
+  const spacing = 46;
+  const offset = (st.x * view.ppm) % spacing;
+  for (let px = -offset; px < view.width; px += spacing) {
+    ctx.fillRect(px, roadY + 7, 24, 3);
+  }
+  // 路旁里程桩（每 100 m 一根，滚动）
+  ctx.fillStyle = "#cbd5e1";
+  const postSpacing = 100 * view.ppm;
+  const postOffset = (st.x * view.ppm) % postSpacing;
+  for (let px = -postOffset; px < view.width; px += postSpacing) {
+    ctx.fillRect(px, roadY - 34, 4, 34);
+  }
+
+  // 机车
+  const cx = 150;
+  const cy = roadY;
+  ctx.fillStyle = "#1d4ed8";
+  ctx.beginPath();
+  ctx.roundRect(cx - 52, cy - 34, 104, 30, 8);
+  ctx.fill();
+  ctx.fillStyle = "#334155";
+  ctx.beginPath();
+  ctx.arc(cx - 28, cy - 2, 9, 0, Math.PI * 2);
+  ctx.arc(cx + 28, cy - 2, 9, 0, Math.PI * 2);
+  ctx.fill();
+  // 速度线（车尾拖影，速度越快越长）
+  ctx.strokeStyle = "rgba(29,78,216,0.35)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - 56, cy - 20);
+  ctx.lineTo(cx - 56 - Math.min(st.v * 3, 120), cy - 20);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+
+  // 信息区
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 14px system-ui";
+  ctx.fillText(st.phase === "constP" ? "恒功率段 P=Fv" : "恒加速度段", cx + 70, cy - 44);
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#475569";
+  const { P, f } = engine.params;
+  ctx.fillText(`F牵 = ${st.F.toFixed(0)} N`, cx + 70, cy - 24);
+  ctx.fillText(`v = ${st.v.toFixed(1)} m/s`, cx + 70, cy - 6);
+  ctx.fillText(`a = ${st.a.toFixed(2)} m/s²`, cx + 70, cy + 12);
+  ctx.fillStyle = "#0e7c66";
+  ctx.fillText(`vmax = P/f = ${((P * 1e4) / f).toFixed(1)} m/s`, cx + 70, cy + 30);
+}
+
+/** 取 engine.state（wave 等场景直接用） */
+function st0(engine: Engine) {
+  return engine.state;
+}
+
+function drawWave(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as WaveState;
+  const { lambda, f, A } = engine.params;
+  const pxPerM = 90;
+  const baseY = view.height / 2 - 10;
+  const ampPx = A * 220;
+  const x0 = 0.5;
+
+  // 平衡位置虚线
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.moveTo(20, baseY);
+  ctx.lineTo(view.width - 20, baseY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 绳波形
+  ctx.strokeStyle = "#0e7c66";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let px = 20; px <= view.width - 20; px += 2) {
+    const xm = x0 + (px - 20) / pxPerM;
+    const y = baseY - ampPx * Math.sin((2 * Math.PI * (xm / lambda - f * st.t)));
+    if (px === 20) ctx.moveTo(px, y);
+    else ctx.lineTo(px, y);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+
+  // 探针质点（固定位置，仅上下振动）
+  const probePx = 20 + (3.0 - x0) * pxPerM;
+  const probePy = baseY - ampPx * st.probeY / Math.max(A, 1e-9);
+  ctx.fillStyle = "#ea580c";
+  ctx.beginPath();
+  ctx.arc(probePx, probePy, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(234,88,12,0.4)";
+  ctx.beginPath();
+  ctx.moveTo(probePx, baseY - ampPx);
+  ctx.lineTo(probePx, baseY + ampPx);
+  ctx.stroke();
+
+  // 波长标尺（相邻波峰间）
+  const crest = 0.25 * lambda + 0; // 第一正峰位置（相位 π/2 时 sin=1）
+  const c1 = 20 + (crest + lambda * Math.ceil((x0 - crest) / lambda) - x0) * pxPerM;
+  const c2 = c1 + lambda * pxPerM;
+  if (c2 < view.width - 20) {
+    ctx.strokeStyle = "#94a3b8";
+    ctx.beginPath();
+    ctx.moveTo(c1, 34);
+    ctx.lineTo(c2, 34);
+    ctx.moveTo(c1, 28);
+    ctx.lineTo(c1, 40);
+    ctx.moveTo(c2, 28);
+    ctx.lineTo(c2, 40);
+    ctx.stroke();
+    ctx.fillStyle = "#475569";
+    ctx.font = "12px system-ui";
+    ctx.fillText(`λ = ${lambda.toFixed(1)} m`, (c1 + c2) / 2 - 30, 26);
+  }
+
+  // 传播方向箭头 + 提示
+  ctx.fillStyle = "#475569";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText("波 →→", view.width - 90, 26);
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#ea580c";
+  ctx.fillText("● 橙点=探针质点：只上下振动，不随波迁移", 24, view.height - 12);
+  ctx.fillStyle = "#475569";
+  ctx.fillText(`v = λf = ${(lambda * f).toFixed(2)} m/s   探针 y=${st.probeY.toFixed(3)} m`, view.width - 250, view.height - 12);
 }
 
 function drawIncline(
@@ -321,6 +794,27 @@ function drawIncline(
     case "freeFall":
       drawFreeFall(ctx, engine, view, show);
       break;
+    case "paperTape":
+      drawPaperTape(ctx, engine, view);
+      break;
+    case "newton2":
+      drawNewton2(ctx, engine, view);
+      break;
+    case "mechEnergy":
+      drawMechEnergy(ctx, engine, view);
+      break;
+    case "momentumExp":
+      drawMomentumExp(ctx, engine, view);
+      break;
+    case "elevator":
+      drawElevator(ctx, engine, view);
+      break;
+    case "enginePower":
+      drawEnginePower(ctx, engine, view);
+      break;
+    case "wave":
+      drawWave(ctx, engine, view);
+      break;
     case "inclinedPlane":
       drawIncline(ctx, engine, view, show);
       break;
@@ -329,6 +823,12 @@ function drawIncline(
       break;
     case "spring":
       drawSpring(ctx, engine, view, show);
+      break;
+    case "pendulum":
+      drawPendulum(ctx, engine, view, show);
+      break;
+    case "orbit":
+      drawOrbit(ctx, engine, view, show);
       break;
     case "collision":
       drawCollision(ctx, engine, view, show);
@@ -381,7 +881,18 @@ function drawEnergyBadge(ctx: CanvasRenderingContext2D, engine: Engine, view: Vi
   const st = engine.state as unknown as { t: number } & Record<string, unknown>;
   const g = (p.g as number) ?? engine.scenario.world.g;
   let badge: { text: string; color: string; bg: string } | null = null;
-  if (kind === "spring") {
+  if (kind === "mechEnergy") {
+    const dEp = (p.m as number) * g * (st.d as number);
+    const dEk = 0.5 * (p.m as number) * (st.v as number) ** 2;
+    const loss = dEp > 1e-9 ? ((dEp - dEk) / dEp) * 100 : 0;
+    badge = (p.f0 as number) === 0
+      ? { text: `⚡ 机械能守恒 ΔEk=ΔEp`, color: "#065f46", bg: "rgba(6,95,70,0.08)" }
+      : { text: `⚠️ ΔEk/ΔEp = ${(100 - loss).toFixed(1)}%（阻力耗散）`, color: "#92400e", bg: "rgba(146,64,14,0.08)" };
+  } else if (kind === "momentumExp") {
+    const st2 = engine.state as unknown as { pBefore: number; pAfter: number; ekBefore: number; ekAfter: number };
+    const dek = st2.ekBefore > 1e-9 ? ((st2.ekBefore - st2.ekAfter) / st2.ekBefore) * 100 : 0;
+    badge = { text: `⚡ 动量守恒 Δp≈0 · Ek 损失 ${dek.toFixed(1)}%`, color: "#065f46", bg: "rgba(6,95,70,0.08)" };
+  } else if (kind === "spring") {
     const E = 0.5 * (p.k as number) * (st.x as number) ** 2 + 0.5 * (p.m as number) * (st.v as number) ** 2;
     const c = (p.c as number) ?? 0;
     badge = c === 0
@@ -1733,7 +2244,182 @@ export interface DragAnchor {
 
 const dclamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-const DRAGGABLE_KINDS = new Set(["freeFall", "projectile", "spring", "collision"]);
+/** 单摆：悬点横梁 + 摆线 + 摆球 + 平衡位置虚线 + 角度弧标注 */
+function drawPendulum(
+  ctx: CanvasRenderingContext2D,
+  engine: Engine,
+  view: View,
+  show: { forces: boolean; resultant: boolean; decompose: boolean },
+) {
+  const st = engine.state as PendulumState;
+  const { L, theta0, m, g } = engine.params;
+  const ps = w2s(view, PENDULUM_PIVOT[0], PENDULUM_PIVOT[1]);
+  const bx = PENDULUM_PIVOT[0] + L * Math.sin(st.theta);
+  const by = PENDULUM_PIVOT[1] - L * Math.cos(st.theta);
+  const bs = w2s(view, bx, by);
+  const r = Math.max(9, Math.cbrt(m) * 9);
+
+  // 天花板横梁（斜纹影线）
+  ctx.strokeStyle = "#64748b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(ps[0] - 60, ps[1] - 8);
+  ctx.lineTo(ps[0] + 60, ps[1] - 8);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  for (let hx = -56; hx <= 56; hx += 10) {
+    ctx.beginPath();
+    ctx.moveTo(ps[0] + hx, ps[1] - 8);
+    ctx.lineTo(ps[0] + hx - 7, ps[1] - 16);
+    ctx.stroke();
+  }
+
+  // 平衡位置竖直虚线
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.beginPath();
+  ctx.moveTo(ps[0], ps[1]);
+  ctx.lineTo(ps[0], view.oy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 摆线 + 悬点铆钉
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(ps[0], ps[1]);
+  ctx.lineTo(bs[0], bs[1]);
+  ctx.stroke();
+  ctx.fillStyle = "#334155";
+  ctx.beginPath();
+  ctx.arc(ps[0], ps[1], 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 摆球（木色/材料色 + 高光）
+  const mat = bodyMaterial(engine.params.material ?? 1);
+  ctx.fillStyle = mat.color;
+  ctx.beginPath();
+  ctx.arc(bs[0], bs[1], r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.beginPath();
+  ctx.arc(bs[0] - r * 0.3, bs[1] - r * 0.35, r * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 角度弧 + 标注
+  ctx.strokeStyle = "#0e7c66";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(ps[0], ps[1], 42, Math.PI / 2, Math.PI / 2 - st.theta, st.theta > 0);
+  ctx.stroke();
+  ctx.fillStyle = "#475569";
+  ctx.font = "12px system-ui";
+  ctx.fillText(
+    `θ=${((st.theta * 180) / Math.PI).toFixed(1)}°  θ₀=${theta0}°  L=${L}m`,
+    ps[0] + 50,
+    ps[1] + 26,
+  );
+  ctx.fillText(`v=${(Math.abs(st.omega) * L).toFixed(2)} m/s`, bs[0] + r + 6, bs[1] + 4);
+
+  if (show.forces) {
+    const forces = engine.forces("A");
+    const maxMag = Math.max(...forces.map((f) => Math.hypot(f.vec[0], f.vec[1])), 1);
+    const pxPerN = 70 / maxMag;
+    for (const f of forces) {
+      drawForceVector(ctx, bs, f.vec, FORCE_COLORS[f.id], pxPerN, f.label);
+    }
+    if (show.resultant) {
+      const sum: [number, number] = [
+        forces.reduce((s, f) => s + f.vec[0], 0),
+        forces.reduce((s, f) => s + f.vec[1], 0),
+      ];
+      drawForceVector(ctx, bs, sum, FORCE_COLORS.resultant, pxPerN, "F合");
+    }
+  }
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px system-ui";
+  ctx.fillText(`g=${g} m/s²`, 12, view.height - 28);
+}
+
+/** 卫星轨道：俯视地心系——地球 + 参考圆 + 轨迹尾迹 + 卫星 */
+function drawOrbit(ctx: CanvasRenderingContext2D, engine: Engine, view: View, _show: unknown) {
+  const st = engine.state as OrbitState;
+  const cx = view.width / 2;
+  const cy = view.height / 2;
+  const ppm = view.ppm;
+  const re = EARTH_R * ppm;
+  const mu = engine.params.g * EARTH_R * EARTH_R;
+  const v1 = Math.sqrt(mu / EARTH_R) / 1000;
+
+  // 参考圆：发射轨道 r0
+  ctx.setLineDash([4, 6]);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, st.r0 * ppm, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 轨迹尾迹
+  if (st.trail.length > 1) {
+    ctx.strokeStyle = "#0e7c66";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx + st.trail[0][0] * ppm, cy - st.trail[0][1] * ppm);
+    for (let i = 1; i < st.trail.length; i++)
+      ctx.lineTo(cx + st.trail[i][0] * ppm, cy - st.trail[i][1] * ppm);
+    ctx.stroke();
+  }
+
+  // 地球（墨玉青 + 经纬弧）
+  ctx.fillStyle = "#0e7c66";
+  ctx.beginPath();
+  ctx.arc(cx, cy, re, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#0b6554";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, re, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, re * 0.45, re, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - re, cy);
+  ctx.lineTo(cx + re, cy);
+  ctx.stroke();
+
+  // 卫星
+  const sx = cx + st.x * ppm;
+  const sy = cy - st.y * ppm;
+  ctx.fillStyle = st.phase === "crashed" ? "#dc2626" : st.phase === "escaped" ? "#7c3aed" : "#f59e0b";
+  ctx.beginPath();
+  ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 标注
+  ctx.fillStyle = "#334155";
+  ctx.font = "12px system-ui";
+  const h = (Math.hypot(st.x, st.y) - EARTH_R) / 1000;
+  const v = Math.hypot(st.vx, st.vy) / 1000;
+  ctx.fillText(
+    `h=${h.toFixed(0)}km  v=${v.toFixed(2)}km/s  ${st.phase === "crashed" ? "💥已坠毁" : st.phase === "escaped" ? "🚀已逃逸" : ""}`,
+    sx + 12,
+    sy - 10,
+  );
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px system-ui";
+  ctx.fillText(`地球 R=6371km  地表 g=${engine.params.g}  v₁=${v1.toFixed(2)}km/s  俯视地心系（240× 时基）`, 12, view.height - 28);
+}
+
+const DRAGGABLE_KINDS = new Set(["freeFall", "projectile", "spring", "collision", "pendulum"]);
 
 /** 当前可拖拽的画布对象锚点（仅在初始态 t=0 且暂停时有意义） */
 export function dragAnchors(engine: Engine, view: View): DragAnchor[] {
@@ -1758,6 +2444,13 @@ export function dragAnchors(engine: Engine, view: View): DragAnchor[] {
       hitY: view.oy - 70,
       hitR: 32,
     });
+  } else if (kind === "pendulum") {
+    const s = engine.state as PendulumState;
+    const { L, m } = engine.params;
+    const bx = PENDULUM_PIVOT[0] + L * Math.sin(s.theta);
+    const by = PENDULUM_PIVOT[1] - L * Math.cos(s.theta);
+    const bs = w2s(view, bx, by);
+    out.push({ id: "pendulum.theta0", hitX: bs[0], hitY: bs[1], hitR: Math.max(24, Math.cbrt(m) * 9 + 10) });
   } else if (kind === "collision") {
     const s = engine.state as CollisionState;
     const { m1, m2 } = engine.params;
@@ -1811,6 +2504,15 @@ export function applyDrag(
     case "spring.x0": {
       const d = def("x0");
       return d ? { key: "x0", value: dclamp(wx, d.min, d.max) } : null;
+    }
+    case "pendulum.theta0": {
+      const d = def("theta0");
+      if (!d) return null;
+      // 指针相对悬点的方位角 → 初始摆角（°）
+      const dx = wx - PENDULUM_PIVOT[0];
+      const dy = PENDULUM_PIVOT[1] - wy;
+      const deg = (Math.atan2(dx, dy) * 180) / Math.PI;
+      return { key: "theta0", value: dclamp(deg, d.min, d.max) };
     }
     case "collision.x1": {
       const d = def("x01");

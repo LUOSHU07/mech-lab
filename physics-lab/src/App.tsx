@@ -3,6 +3,7 @@ import { Engine } from "./core/physics";
 import type { ReadoutLine, Scenario } from "./core/types";
 import { SCENARIOS } from "./scenarios";
 import { drawScene, hitDrag, applyDrag, type View } from "./renderer";
+import DataPanel from "./DataPanel";
 import { drawChart } from "./chart";
 import { MATERIALS, MATERIAL_OPTIONS, bodyMaterial } from "./materials";
 import { G_PRESETS } from "./scenarios";
@@ -19,30 +20,50 @@ const W = 760;
 const H = 470;
 
 /** 实验库分组（产品化导航） */
-const GROUPS: { name: string; icon: string; ids: string[] }[] = [
+const GROUPS: { name: string; icon: string; ids: string[]; fold?: boolean }[] = [
   {
-    name: "力学基础",
+    name: "必修一 · 运动与力",
     icon: "📐",
-    ids: ["free-fall-01", "inclined-plane-01", "projectile-01", "spring-01", "collision-01"],
+    ids: ["free-fall-01", "paper-tape-01", "inclined-plane-01", "newton2-01", "elevator-01"],
   },
   {
-    name: "动力学压轴",
+    name: "必修一 · 牛顿定律专题",
     icon: "🛤️",
-    ids: ["conveyor-01", "plank-01", "ramp-01", "bulletplank-01", "vcircle-01"],
+    ids: ["conveyor-01", "plank-01"],
   },
   {
-    name: "场与近代物理",
-    icon: "⚛️",
-    ids: ["altfield-01", "selector-01", "equiv-01", "massenergy-01"],
+    name: "必修二 · 曲线运动与能量",
+    icon: "🎯",
+    ids: ["projectile-01", "vcircle-01", "mech-energy-01", "engine-power-01", "orbit-01"],
+  },
+  {
+    name: "选择性必修一 · 动量 振动 波",
+    icon: "〰️",
+    ids: ["collision-01", "momentum-exp-01", "bulletplank-01", "spring-01", "pendulum-01", "wave-01"],
+  },
+  {
+    name: "拓展 · 专题与强基",
+    icon: "🚀",
+    fold: true,
+    ids: ["ramp-01", "altfield-01", "selector-01", "equiv-01", "massenergy-01"],
   },
 ];
 
 /** 实验图标 */
 const ICONS: Record<string, string> = {
   "free-fall-01": "🪂",
+  "paper-tape-01": "🧾",
+  "newton2-01": "🛒",
+  "mech-energy-01": "⚖️",
+  "elevator-01": "🛗",
+  "engine-power-01": "🚗",
+  "wave-01": "🌊",
+  "momentum-exp-01": "🎳",
   "inclined-plane-01": "📐",
   "projectile-01": "🎯",
   "spring-01": "〰️",
+  "pendulum-01": "🕰️",
+  "orbit-01": "🛰️",
   "collision-01": "💥",
   "conveyor-01": "🛤️",
   "plank-01": "🧱",
@@ -91,6 +112,12 @@ export default function App() {
   const chartRef = useRef<HTMLCanvasElement>(null);
   /** NOBOOK 式画布拖拽：当前按住的锚点 id（null=未拖拽） */
   const dragRef = useRef<string | null>(null);
+  /** 侧栏分组折叠状态（拓展组默认收起） */
+  const [folded, setFolded] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(GROUPS.filter((g) => g.fold).map((g) => [g.name, true])),
+  );
+  /** 主循环脏标记：暂停时跳过每帧重绘，任何引擎改动入口置 true 请求一次重绘 */
+  const dirtyRef = useRef(true);
 
   const runningRef = useRef(running);
   const speedRef = useRef(speed);
@@ -120,17 +147,14 @@ export default function App() {
   };
 
   // 固定步长仿真 + 可变帧率渲染（方案 7.1 节）；DPR 缩放保证高分屏清晰
+  // 脏检查优化：暂停且无改动时跳过 drawScene/drawChart，教室大屏挂机不再空耗 CPU/GPU
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
     let lastRead = 0;
+    let lastReadoutSig = ""; // 读数签名：内容没变就不 setState，避免暂停时每 150ms 空重渲染
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const loop = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      engine.running = runningRef.current;
-      engine.scale = speedRef.current;
-      engine.tick(dt);
+    const paint = () => {
       const ctx = canvasRef.current?.getContext("2d");
       if (ctx && canvasRef.current) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -139,11 +163,28 @@ export default function App() {
       const cctx = chartRef.current?.getContext("2d");
       if (cctx && chartRef.current) {
         cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawChart(cctx, W, 200, engine.series);
+        drawChart(cctx, W, 200, engine.series, engine.scenario.kind === "orbit" ? 600 : 8);
+      }
+    };
+    dirtyRef.current = true; // 实验切换/引擎更换后强制补一帧
+    const loop = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      engine.running = runningRef.current;
+      engine.scale = speedRef.current;
+      engine.tick(dt);
+      if (runningRef.current || dirtyRef.current) {
+        paint();
+        dirtyRef.current = false;
       }
       if (now - lastRead > 150) {
         lastRead = now;
-        setReadout(engine.readout());
+        const nextReadout = engine.readout();
+        const sig = nextReadout.map((l) => `${l.label}\u0001${l.value}`).join("\u0002");
+        if (sig !== lastReadoutSig) {
+          lastReadoutSig = sig;
+          setReadout(nextReadout);
+        }
         setRunning(engine.running);
         setSlowTag(engine.slowActive ? engine.eventTag : null);
         setHistLen(engine.history.length);
@@ -181,6 +222,7 @@ export default function App() {
       engine.setParam("e", mat.e);
       setParams((old) => ({ ...old, e: mat.e }));
     }
+    dirtyRef.current = true; // 材料颜色/摩擦即时反映到画布
   }
 
   /** 载入识别结果：切到目标实验并写入 clamp 后的参数 */
@@ -236,11 +278,7 @@ export default function App() {
     setParams((prev) => ({ ...prev, [key]: snapped }));
     setScrub(null);
     setReadout(engine.readout());
-    const ctx = canvasRef.current?.getContext("2d");
-    if (ctx && canvasRef.current) {
-      ctx.setTransform(Math.min(window.devicePixelRatio || 1, 2), 0, 0, Math.min(window.devicePixelRatio || 1, 2), 0, 0);
-      drawScene(ctx, engine, view, show);
-    }
+    dirtyRef.current = true; // 暂停态拖拽 → 请求下一帧重绘（场景+图表）
   }
 
   function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -293,6 +331,7 @@ export default function App() {
         engineRef.current.reset();
         setRunning(false);
         setReadout(engineRef.current.readout());
+        dirtyRef.current = true;
       } else if (k === "s") exportPng();
       else if (k === "f") toggleFullscreen();
     };
@@ -303,7 +342,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 bg-gradient-to-r from-[#0b3d33] to-[#0e7c66] text-white px-5 py-3 flex items-center gap-4 flex-wrap shadow-lg">
+      <header className="sticky top-0 z-20 bg-gradient-to-r from-[#092e27] via-[#0c5344] to-[#0e7c66] text-white px-5 py-3 flex items-center gap-4 flex-wrap shadow-[0_4px_20px_-6px_rgba(9,46,39,0.5)]">
         <div className="flex items-center gap-2.5">
           <span className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 grid place-items-center text-2xl shadow-inner">
             🔬
@@ -313,7 +352,7 @@ export default function App() {
               力学实验室 <span className="font-normal text-emerald-100/90">MechLab</span>
             </div>
             <div className="text-[11px] text-emerald-200/85">
-              中学物理交互仿真 · 14 个实验 · 真实材料库 · 固定步长 1/120s · 离线可用
+              中学物理交互仿真 · 23 个实验 · 真实材料库 · 固定步长 1/120s · 离线可用
             </div>
           </div>
         </div>
@@ -323,14 +362,14 @@ export default function App() {
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={exportPng}
-            className="px-3 py-1.5 rounded-md text-sm bg-white/12 hover:bg-white/25 border border-white/25 transition-colors"
+            className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/20 border border-white/15 backdrop-blur transition-colors"
             title="导出当前画布 PNG"
           >
             📸 导出截图
           </button>
           <button
             onClick={toggleFullscreen}
-            className="px-3 py-1.5 rounded-md text-sm bg-white/12 hover:bg-white/25 border border-white/25 transition-colors"
+            className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/20 border border-white/15 backdrop-blur transition-colors"
             title="教室大屏全屏演示"
           >
             ⛶ 全屏演示
@@ -339,14 +378,14 @@ export default function App() {
       </header>
 
       <main className="max-w-[1560px] mx-auto p-4 grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)_340px]">
-        <nav className="bg-white rounded-xl border border-slate-200 p-2 shadow-sm h-fit lg:sticky lg:top-[84px]">
-          <div className="px-2 pt-1 pb-2 text-xs font-semibold text-slate-400 tracking-widest">
-            📚 实验库
-          </div>
+        <nav className="card p-2.5 h-fit lg:sticky lg:top-[84px]">
+            <div className="px-2 pt-1 pb-2.5 text-[11px] font-semibold text-slate-400 tracking-widest">
+              📚 实验库
+            </div>
 
           {/* 我的实验（实验工坊产物） */}
           <div className="mb-2.5">
-            <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">🧪 我的实验</div>
+            <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 tracking-wider">🧪 我的实验</div>
             {myExps.length === 0 && (
               <div className="px-2.5 py-1 text-[11px] text-slate-400 leading-relaxed">
                 还没有自定义实验——
@@ -399,7 +438,10 @@ export default function App() {
                             persistMyExps(next);
                             return next;
                           });
-                          if (exp.scenario.id === scenario.id) engine.reset();
+                          if (exp.scenario.id === scenario.id) {
+                            engine.reset();
+                            dirtyRef.current = true;
+                          }
                         }}
                         title="删除"
                         className={`w-6 h-6 rounded text-[11px] ${active ? "text-white/80 hover:text-white" : "text-slate-400 hover:text-red-500"}`}
@@ -414,7 +456,7 @@ export default function App() {
             <div className="flex gap-1.5 px-2 pt-1.5">
               <button
                 onClick={() => setWorkshop({ open: true, editing: null })}
-                className="flex-1 text-[11px] px-2 py-1.5 rounded-md border border-[#0e7c66]/40 text-[#0e7c66] hover:bg-[#e1f5ee]"
+                className="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-[#0e7c66]/10 text-[#0e7c66] hover:bg-[#0e7c66]/20 font-medium transition-colors"
                 title="不改代码自建实验：选模板→调参数→写问答"
               >
                 ➕ 实验工坊
@@ -436,7 +478,7 @@ export default function App() {
                   switchScenario(s);
                   setToast(`已导入：${s.title}`);
                 }}
-                className="flex-1 text-[11px] px-2 py-1.5 rounded-md border border-slate-300 text-slate-600 hover:bg-slate-50"
+                className="flex-1 text-[11px] px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors"
                 title="粘贴别人的分享码，把实验加到我的实验"
               >
                 📥 导入
@@ -446,10 +488,15 @@ export default function App() {
 
           {GROUPS.map((g) => (
             <div key={g.name} className="mb-2.5">
-              <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">
+              <div
+                className={`px-2 py-1 text-[11px] font-semibold text-slate-400 tracking-wider ${g.fold ? "cursor-pointer hover:text-slate-600" : ""}`}
+                onClick={() => g.fold && setFolded((o) => ({ ...o, [g.name]: !o[g.name] }))}
+                title={g.fold ? "点击展开/收起（拓展内容默认收起）" : undefined}
+              >
                 {g.icon} {g.name}
+                {g.fold && <span className="float-right">{folded[g.name] ? "▸" : "▾"}</span>}
               </div>
-              <div className="space-y-0.5">
+              <div className={`space-y-0.5 ${g.fold && folded[g.name] ? "hidden" : ""}`}>
                 {g.ids.map((id) => {
                   const s = SCENARIOS.find((x) => x.id === id);
                   if (!s) return null;
@@ -458,10 +505,10 @@ export default function App() {
                     <button
                       key={id}
                       onClick={() => switchScenario(s)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-md text-[13px] flex items-center gap-2 transition-colors ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] flex items-center gap-2 transition-all ${
                         active
-                          ? "bg-[#0e7c66] text-white font-medium shadow-sm"
-                          : "hover:bg-[#f2f7f5] text-slate-700"
+                          ? "bg-[#0e7c66] text-white font-medium shadow-md shadow-[#0e7c66]/25"
+                          : "hover:bg-[#eef5f2] text-slate-600 hover:text-slate-900"
                       }`}
                       title={s.title}
                     >
@@ -477,17 +524,17 @@ export default function App() {
 
         <div className="space-y-4 min-w-0">
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          <div className="card p-4">
             <div className="flex items-start justify-between gap-3 mb-2 flex-wrap">
               <div>
                 <h2 className="font-semibold text-[15px] flex items-center gap-2 flex-wrap">
                   <span>{ICONS[scenario.id] ?? "🧪"}</span>
                   {scenario.title}
                   <span
-                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
                       running
-                        ? "text-emerald-700 bg-emerald-50 border-emerald-200 animate-pulse"
-                        : "text-slate-500 bg-slate-50 border-slate-200"
+                        ? "text-emerald-700 bg-emerald-50 animate-pulse"
+                        : "text-slate-500 bg-slate-100"
                     }`}
                   >
                     {running ? "● 运行中" : "○ 已暂停"}
@@ -500,13 +547,16 @@ export default function App() {
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   onClick={() => setRunning((r) => !r)}
-                  className="px-3 py-1.5 rounded-md text-sm font-medium text-white bg-[#0e7c66] hover:bg-[#0b6554]"
+                  className="px-4 py-1.5 rounded-lg text-sm font-semibold text-white bg-[#0e7c66] hover:bg-[#0b6554] shadow-sm shadow-[#0e7c66]/35 transition-colors"
                 >
                   {running ? "⏸ 暂停" : "▶ 运行"}
                 </button>
                 <button
-                  onClick={() => engine.stepOnce()}
-                  className="px-2.5 py-1.5 rounded-md text-sm border border-slate-300 hover:bg-slate-50"
+                  onClick={() => {
+                    engine.stepOnce();
+                    dirtyRef.current = true;
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
                   title="单步推进 1/120 秒"
                 >
                   单步
@@ -516,29 +566,34 @@ export default function App() {
                     engine.reset();
                     setRunning(false);
                     setReadout(engine.readout());
+                    dirtyRef.current = true;
                   }}
-                  className="px-2.5 py-1.5 rounded-md text-sm border border-slate-300 hover:bg-slate-50"
+                  className="px-3 py-1.5 rounded-lg text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
                 >
                   重置
                 </button>
                 <span className="w-px h-5 bg-slate-200 mx-1" />
-                {SPEEDS.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setSpeed(s)}
-                    className={`px-2 py-1 rounded text-xs border ${
-                      speed === s ? "bg-[#0e7c66] text-white border-[#0e7c66]" : "border-slate-300"
-                    }`}
-                  >
-                    {s}×
-                  </button>
-                ))}
+                <div className="flex bg-slate-100 rounded-lg p-0.5">
+                  {SPEEDS.map((s) => (
+                    <button
+                      key={s}
+                      onClick={() => setSpeed(s)}
+                      className={`px-2 py-0.5 rounded-md text-xs font-medium transition-all ${
+                        speed === s
+                          ? "bg-white text-[#0e7c66] shadow-sm"
+                          : "text-slate-500 hover:text-slate-700"
+                      }`}
+                    >
+                      {s}×
+                    </button>
+                  ))}
+                </div>
                 <span className="w-px h-5 bg-slate-200 mx-1" />
                 <button
                   onClick={() => setAutoSlow((v) => !v)}
                   title="碰撞/反弹/击中等关键时刻自动 0.12× 慢放约 3 秒"
-                  className={`px-2 py-1 rounded text-xs border ${
-                    autoSlow ? "bg-amber-100 text-amber-800 border-amber-300" : "border-slate-300 text-slate-500"
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                    autoSlow ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-500 hover:text-slate-700"
                   }`}
                 >
                   🐢 自动慢放{autoSlow ? "开" : "关"}
@@ -560,10 +615,10 @@ export default function App() {
               onPointerMove={onCanvasPointerMove}
               onPointerUp={onCanvasPointerUp}
               onPointerCancel={onCanvasPointerUp}
-              className="w-full rounded-lg border border-slate-100 bg-white select-none"
+              className="w-full rounded-xl bg-[#fbfdfc] select-none ring-1 ring-slate-100"
             />
             {histLen > 2 && (
-              <div className="mt-2 flex items-center gap-2">
+              <div className="mt-3 flex items-center gap-2.5 bg-[#f5f9f7] rounded-xl px-3 py-2">
                 <span className="text-xs text-slate-500 shrink-0">⏪ 时间轴回放</span>
                 <input
                   type="range"
@@ -577,6 +632,7 @@ export default function App() {
                     engine.seek(i);
                     setRunning(false);
                     setReadout(engine.readout());
+                    dirtyRef.current = true;
                   }}
                   className="w-full accent-[#0e7c66]"
                 />
@@ -588,7 +644,7 @@ export default function App() {
                     setScrub(null);
                     setRunning(true);
                   }}
-                  className="text-xs px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-50 shrink-0"
+                  className="text-xs px-2.5 py-1 rounded-lg bg-white text-[#0e7c66] font-medium shadow-sm hover:bg-[#f0f6f3] shrink-0 transition-colors"
                   title="从当前时间点继续仿真（其后旧时间线被覆盖）"
                 >
                   从此继续 ▶
@@ -597,10 +653,14 @@ export default function App() {
             )}
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <div className="text-sm font-semibold mb-1">
+          <div className="card p-4">
+            <div className="card-h3">
               实时图表{" "}
-              <span className="text-slate-400 font-normal">x 轴为最近 8 秒，y 轴自动缩放</span>
+              <span className="text-slate-400 font-normal text-xs">
+                {scenario.kind === "orbit"
+                  ? "x 轴为最近 600 仿真秒（轨道尺度），y 轴自动缩放"
+                  : "x 轴为最近 8 秒，y 轴自动缩放"}
+              </span>
             </div>
             <canvas
               ref={chartRef}
@@ -613,8 +673,8 @@ export default function App() {
         </div>
 
         <aside className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">参数面板（拖动即时生效）</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">参数面板（拖动即时生效）</h3>
             <div className="space-y-3">
               {FRICTION_KINDS.has(scenario.kind) && (
                 <label className="block">
@@ -657,8 +717,9 @@ export default function App() {
                         setParams((old) => ({ ...old, [p.key]: v }));
                         engine.setParam(p.key, v);
                         engine.reset(); // 模型切换回到初始状态
+                        dirtyRef.current = true;
                       }}
-                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm bg-white"
+                      className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm bg-[#fbfdfc] focus:outline-none focus:ring-2 focus:ring-[#0e7c66]/30 focus:border-[#0e7c66]/40 transition-colors"
                     >
                       {p.options.map((o) => (
                         <option key={o.value} value={o.value}>
@@ -684,6 +745,7 @@ export default function App() {
                           )
                         )
                           engine.reset();
+                        dirtyRef.current = true;
                       }}
                       className="w-full"
                     />
@@ -697,11 +759,12 @@ export default function App() {
                           onClick={() => {
                             setParams((old) => ({ ...old, g: preset.value }));
                             engine.setParam("g", preset.value);
+                            dirtyRef.current = true;
                           }}
-                          className={`text-[11px] px-1.5 py-0.5 rounded border transition-colors ${
+                          className={`text-[11px] px-2 py-0.5 rounded-full font-medium transition-colors ${
                             Math.abs((params.g ?? 0) - preset.value) < 0.06
-                              ? "bg-[#0e7c66] text-white border-[#0e7c66]"
-                              : "bg-white text-slate-600 border-slate-300 hover:border-[#0e7c66]"
+                              ? "bg-[#0e7c66] text-white shadow-sm shadow-[#0e7c66]/30"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                           }`}
                         >
                           {preset.label}
@@ -714,8 +777,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">显示开关</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">显示开关</h3>
             <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
               {(
                 [
@@ -737,14 +800,14 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">实时读数</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">实时读数</h3>
             <table className="w-full text-xs">
               <tbody>
                 {readout.map((line) => (
-                  <tr key={line.label} className="border-b border-slate-100 last:border-0">
+                  <tr key={line.label} className="border-b border-slate-100 last:border-0 hover:bg-[#f7faf8] transition-colors">
                     <td className="py-1.5 text-slate-500">{line.label}</td>
-                    <td className="py-1.5 text-right font-mono font-semibold text-[#14201c]">
+                    <td className="py-1.5 text-right font-mono font-semibold text-[#14201c] tabular-nums">
                       {line.value}
                     </td>
                   </tr>
@@ -753,11 +816,11 @@ export default function App() {
             </table>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">🔬 预测—观察—解释</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">🔬 预测—观察—解释</h3>
             <div className="space-y-3">
               {scenario.questions.map((q, i) => (
-                <div key={i} className="rounded-lg bg-[#f2f7f5] p-2.5 text-sm">
+                <div key={i} className="rounded-xl bg-[#f0f6f3] p-3 text-sm">
                   <p className="leading-relaxed">{q.prompt}</p>
                   <button
                     onClick={() => setRevealed(revealed === i ? null : i)}
@@ -775,19 +838,19 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">📝 题目识别 → 模型与分析</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">📝 题目识别 → 模型与分析</h3>
             <textarea
               value={problemText}
               onChange={(e) => setProblemText(e.target.value)}
               placeholder="粘贴题目原文，如：质量 2kg 的滑块从 θ=30°、μ=0.1 的斜面滑下，底端离地 1.5m，求落点到斜面底端的距离…"
               rows={4}
-              className="w-full border border-slate-300 rounded-md px-2.5 py-2 text-[13px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0e7c66]/30"
+              className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13px] leading-relaxed bg-[#fbfdfc] focus:outline-none focus:ring-2 focus:ring-[#0e7c66]/30 focus:border-[#0e7c66]/40 transition-colors"
             />
             <button
               onClick={() => setParsed(problemText.trim() ? parseProblem(problemText) : null)}
               disabled={!problemText.trim()}
-              className="mt-2 w-full px-3 py-1.5 rounded-md text-sm font-medium text-white bg-[#0e7c66] hover:bg-[#0b6554] disabled:opacity-40"
+              className="mt-2.5 w-full px-3 py-2 rounded-xl text-sm font-semibold text-white bg-[#0e7c66] hover:bg-[#0b6554] disabled:opacity-40 shadow-sm shadow-[#0e7c66]/30 transition-colors"
             >
               识别实验与参数
             </button>
@@ -837,7 +900,7 @@ export default function App() {
                 {parsed.scenarioId && (
                   <button
                     onClick={() => loadParsed(parsed)}
-                    className="w-full px-3 py-1.5 rounded-md text-sm font-medium border border-[#0e7c66] text-[#0e7c66] hover:bg-[#f2f7f5]"
+                    className="w-full px-3 py-1.5 rounded-xl text-sm font-medium border border-[#0e7c66]/50 text-[#0e7c66] hover:bg-[#f0f6f3] transition-colors"
                   >
                     载入模型与参数 →
                   </button>
@@ -846,8 +909,8 @@ export default function App() {
             )}
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
-            <h3 className="text-sm font-semibold mb-2">📖 记忆要点</h3>
+          <div className="card p-4">
+            <h3 className="card-h3">📖 记忆要点</h3>
             <ul className="space-y-1.5 text-xs leading-relaxed text-slate-600">
               {(MEMORY[scenario.id] ?? DEFAULT_MEMORY).map((line, i) => (
                 <li key={i} className="flex gap-1.5">
@@ -857,10 +920,12 @@ export default function App() {
               ))}
             </ul>
           </div>
+
+          <DataPanel engine={engine} running={running} scenario={scenario} />
         </aside>
       </main>
 
-      <footer className="text-center text-xs text-slate-400 pb-5 pt-1">
+      <footer className="text-center text-xs text-slate-400 pb-6 pt-1 tracking-wide">
         力学实验室 MechLab v1.1 · 固定步长 1/120s · 单位制 SI · 实验工坊 ·
         可安装离线使用（PWA）· 数据不出本机
       </footer>
