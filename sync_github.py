@@ -53,7 +53,9 @@ def lsha(p):
 def cnb_token():
     tok_path = os.path.expanduser("~/.cnb/token")
     with open(tok_path, encoding="utf-8") as f:
-        return json.load(f)["auths"]["cnb.cool"]["access_token"]
+        d = json.load(f)["auths"]["cnb.cool"]
+    # 优先用手动配置的 git 令牌（2026-10-22 换发；OAuth access_token 已过期且 API scope 不符）
+    return d.get("manual_token") or d["access_token"]
 
 def cnb_refresh_split():
     """把 力学教学平台/ 目录拆成独立历史的 EXPORT_BRANCH（先删旧分支再全量拆，仓库小、速度快）"""
