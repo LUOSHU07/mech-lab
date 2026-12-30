@@ -23,6 +23,11 @@ import type {
   ElevatorState,
   EnginePowerState,
   WaveState,
+  MagnetState,
+  EmindState,
+  GasState,
+  OpticsState,
+  PhotoState,
 } from "./core/physics";
 import {
   ALT_SCREEN_GAP,
@@ -857,6 +862,21 @@ function drawIncline(
       break;
     case "massEnergy":
       drawMassEnergy(ctx, engine, view, show);
+      break;
+    case "magnet":
+      drawMagnet(ctx, engine, view);
+      break;
+    case "emind":
+      drawEmind(ctx, engine, view);
+      break;
+    case "gas":
+      drawGas(ctx, engine, view);
+      break;
+    case "optics":
+      drawOptics(ctx, engine, view);
+      break;
+    case "photo":
+      drawPhoto(ctx, engine, view);
       break;
   }
 
@@ -2460,6 +2480,628 @@ export function dragAnchors(engine: Engine, view: View): DragAnchor[] {
     out.push({ id: "collision.x2", hitX: c2[0], hitY: c2[1], hitR: Math.max(22, ballRadius(m2) * view.ppm + 8) });
   }
   return out;
+}
+
+/** 简易箭头线段（入射方向/受力示意用） */
+function segArrow(
+  ctx: CanvasRenderingContext2D,
+  x1: number, y1: number, x2: number, y2: number,
+  color: string, width = 2.5,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  drawArrowHead(ctx, x2, y2, Math.atan2(y2 - y1, x2 - x1));
+  ctx.restore();
+}
+
+/** 频率 → 可见光颜色（λ=c/ν，红外深红、紫外紫） */
+function freqColor(nu: number): string {
+  const lam = 2997.92458 / nu; // nm（ν 单位 ×10¹⁴ Hz）
+  if (lam >= 620) return "#ef4444";
+  if (lam >= 580) return "#f59e0b";
+  if (lam >= 520) return "#22c55e";
+  if (lam >= 460) return "#3b82f6";
+  return "#8b5cf6";
+}
+
+/** 有界磁场圆周：上半平面匀强磁场（B 垂直纸面向外 ⊙）+ 入射角弧 + 圆心/半径标注 + 出射弦长 */
+function drawMagnet(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as MagnetState;
+  const { theta } = engine.params;
+  const ppm = view.ppm;
+  const [oxS, oyS] = w2s(view, 0, 0); // 入射点 O
+
+  // 磁场区域：浅紫底 + ⊙ 符号阵列
+  ctx.fillStyle = "rgba(147,51,234,0.06)";
+  ctx.fillRect(0, 0, view.width, oyS);
+  ctx.strokeStyle = "rgba(147,51,234,0.3)";
+  ctx.fillStyle = "rgba(147,51,234,0.3)";
+  ctx.lineWidth = 1;
+  for (let gy = 0.55; gy * ppm < oyS - 26; gy += 0.95) {
+    for (let gx = 0.5; gx * ppm < view.width - 26; gx += 0.95) {
+      const sx = gx * ppm;
+      const sy = oyS - gy * ppm;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = "#9333ea";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText("匀强磁场 B（⊙ 垂直纸面向外）", 20, 34);
+
+  // 边界虚线（与地面重合，叠加青色虚线强调「边界外无磁场」）
+  ctx.strokeStyle = "#0e7c66";
+  ctx.setLineDash([7, 5]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, oyS);
+  ctx.lineTo(view.width, oyS);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#0e7c66";
+  ctx.font = "12px system-ui";
+  ctx.fillText("边界 y=0（下方无磁场）", view.width - 130, oyS - 8);
+
+  // 入射速度箭头 + 入射角弧
+  const th = (theta * Math.PI) / 180;
+  segArrow(ctx, oxS, oyS, oxS + Math.cos(th) * 78, oyS - Math.sin(th) * 78, "#dc2626");
+  ctx.strokeStyle = "#dc2626";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(oxS, oyS, 30, -th, 0);
+  ctx.stroke();
+  ctx.fillStyle = "#dc2626";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`θ=${theta}°`, oxS + 34, oyS - Math.sin(th / 2) * 34 + 4);
+
+  // 轨迹（紫色圆弧）
+  ctx.strokeStyle = "#9333ea";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < st.trail.length; i++) {
+    const [tx, ty] = w2s(view, st.trail[i][0], st.trail[i][1]);
+    if (i === 0) ctx.moveTo(tx, ty);
+    else ctx.lineTo(tx, ty);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+
+  // 圆心 + 半径标注
+  if (st.phase === "inField" && st.t > 0.08) {
+    const cxw = st.x + st.vy / st.omega;
+    const cyw = st.y - st.vx / st.omega;
+    const [cxs, cys] = w2s(view, cxw, cyw);
+    ctx.strokeStyle = "#64748b";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(cxs, cys);
+    const [pxs, pys] = w2s(view, st.x, st.y);
+    ctx.lineTo(pxs, pys);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(cxs - 6, cys);
+    ctx.lineTo(cxs + 6, cys);
+    ctx.moveTo(cxs, cys - 6);
+    ctx.lineTo(cxs, cys + 6);
+    ctx.stroke();
+    ctx.fillStyle = "#64748b";
+    ctx.font = "12px system-ui";
+    ctx.fillText(`O′ 圆心  R=${st.R.toFixed(2)} m`, cxs + 8, cys - 6);
+  }
+
+  // 粒子（琥珀色）
+  const [pxs, pys] = w2s(view, st.x, st.y);
+  ctx.fillStyle = "#f59e0b";
+  ctx.beginPath();
+  ctx.arc(pxs, pys, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(245,158,11,0.45)";
+  ctx.beginPath();
+  ctx.arc(pxs, pys, 11, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 出射点 + 弦长
+  if (st.exitX !== null) {
+    const [exs] = w2s(view, st.exitX, 0);
+    ctx.strokeStyle = "#0e7c66";
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(oxS, oyS + 10);
+    ctx.lineTo(exs, oyS + 10);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#0e7c66";
+    ctx.font = "bold 12px system-ui";
+    ctx.fillText(`d = ${st.exitX.toFixed(2)} m（理论 2R·sinθ）`, (oxS + exs) / 2 - 60, oyS + 26);
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.arc(exs, oyS, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 公式栏
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(
+    `R=mv/(qB)=${st.R.toFixed(2)} m    T=2πm/(qB)=${((2 * Math.PI) / st.omega).toFixed(2)} s    v 恒定（洛伦兹力不做功）`,
+    20,
+    view.height - 10,
+  );
+}
+
+/** 电磁感应导体棒：导轨 + ⊗ 磁场 + 左端电阻 + 速度/安培力/外力箭头 */
+function drawEmind(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as EmindState;
+  const { mode, F, B, L } = engine.params;
+  const railY1 = w2s(view, 0, 1.1)[1];
+  const railY2 = w2s(view, 0, 1.1 + L)[1];
+  const xL = w2s(view, 0.9, 0)[0];
+  const xR = w2s(view, 7.2, 0)[0];
+
+  // ⊗ 磁场区（两轨之间，B 垂直纸面向里）
+  ctx.fillStyle = "rgba(147,51,234,0.05)";
+  ctx.fillRect(xL, railY2, xR - xL, railY1 - railY2);
+  ctx.fillStyle = "rgba(147,51,234,0.4)";
+  for (let gy = 0.4; gy < L - 0.15; gy += 0.6) {
+    for (let gx = 1.2; gx < 7; gx += 0.6) {
+      const sx = w2s(view, gx, 0)[0];
+      const sy = w2s(view, 0, 1.1 + gy)[1];
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(147,51,234,0.4)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx - 3, sy - 3);
+      ctx.lineTo(sx + 3, sy + 3);
+      ctx.moveTo(sx + 3, sy - 3);
+      ctx.lineTo(sx - 3, sy + 3);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = "#9333ea";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(`匀强磁场 B=${B} T（⊗ 向里）`, xL, railY2 - 40);
+
+  // 导轨（双粗线）
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(xL, railY1);
+  ctx.lineTo(xR, railY1);
+  ctx.moveTo(xL, railY2);
+  ctx.lineTo(xR, railY2);
+  ctx.stroke();
+
+  // 左端连接导线 + 电阻 R（锯齿）
+  const xWire = w2s(view, 0.55, 0)[0];
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(xL, railY1);
+  ctx.lineTo(xWire, railY1);
+  ctx.lineTo(xWire, railY2);
+  ctx.lineTo(xL, railY2);
+  ctx.stroke();
+  ctx.strokeStyle = "#b45309";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const zy1 = railY1 - 14;
+  const zy2 = railY2 + 14;
+  ctx.moveTo(xWire, zy1);
+  let zz = 0;
+  for (let zy = zy1; zy > zy2; zy += (zy2 - zy1) / 7) {
+    ctx.lineTo(xWire + (zz % 2 === 0 ? 9 : -9), zy + (zy2 - zy1) / 14);
+    zz++;
+  }
+  ctx.lineTo(xWire, zy2);
+  ctx.stroke();
+  ctx.fillStyle = "#b45309";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`R=${engine.params.R} Ω`, xWire - 14, (railY1 + railY2) / 2 + 4);
+
+  // 导体棒（竖粗线 + 端点方块）
+  const rodX = w2s(view, 0.9 + st.x, 0)[0];
+  ctx.strokeStyle = "#0e7c66";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(rodX, railY1);
+  ctx.lineTo(rodX, railY2);
+  ctx.stroke();
+  ctx.fillStyle = "#0e7c66";
+  ctx.fillRect(rodX - 5, railY1 - 5, 10, 10);
+  ctx.fillRect(rodX - 5, railY2 - 5, 10, 10);
+  ctx.fillStyle = "#0e7c66";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`棒 x=${(0.9 + st.x).toFixed(2)} m`, rodX - 30, railY1 - 12);
+
+  const midY = (railY1 + railY2) / 2;
+  // 速度箭头（右）
+  if (st.v > 0.02) segArrow(ctx, rodX + 8, midY - 12, rodX + 8 + Math.min(70, st.v * 22), midY - 12, "#0e7c66");
+  // 安培力箭头（左，阻碍）
+  if (st.fa > 0.02) segArrow(ctx, rodX - 8, midY + 12, rodX - 8 - Math.min(70, st.fa * 26), midY + 12, "#dc2626");
+  // 外力箭头（右，拉动模式）
+  if (mode === 1 && F > 0.01) segArrow(ctx, rodX + 8, midY + 12, rodX + 8 + Math.min(70, F * 26), midY + 12, "#1d4ed8");
+  // 箭头图例
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#0e7c66";
+  ctx.fillText("v", rodX + 12, midY - 16);
+  ctx.fillStyle = "#dc2626";
+  ctx.fillText("F安", rodX - 30, midY + 28);
+  if (mode === 1) {
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillText("F", rodX + 12, midY + 28);
+  }
+
+  // 导轨末端标记
+  const [endX] = w2s(view, 6.5, 0);
+  ctx.strokeStyle = "#94a3b8";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(endX, railY1 - 6);
+  ctx.lineTo(endX, railY2 + 6);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 数据栏
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(
+    `E=BLv=${st.emf.toFixed(2)} V    I=${st.i.toFixed(2)} A    F安=${st.fa.toFixed(2)} N    q=${st.q.toFixed(3)} C    Q热=${st.heat.toFixed(2)} J`,
+    20,
+    view.height - 10,
+  );
+}
+
+/** 理想气体：气缸活塞 + 温度着色分子热运动 + 火焰/冰块示意 + 温度计 */
+function drawGas(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as GasState;
+  const { mode, T } = engine.params;
+  const ppm = view.ppm;
+  const cxL = w2s(view, 1.1, 0)[0];
+  const cxR = w2s(view, 2.7, 0)[0];
+  const baseY = w2s(view, 0, 0.35)[1];
+  const maxH = 2.7 * ppm;
+  const h = Math.max(0.3, (st.V / 60) * 2.7) * ppm;
+
+  // 模式目标（与引擎 step 相同逻辑，用于画火焰/冰块）
+  let tT = T;
+  if (mode === 0) tT = st.T0;
+  const heating = tT > st.T + 1.5;
+  const cooling = tT < st.T - 1.5;
+
+  // 气缸壁
+  ctx.strokeStyle = "#64748b";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cxL, baseY);
+  ctx.lineTo(cxL, baseY - maxH - 14);
+  ctx.moveTo(cxR, baseY);
+  ctx.lineTo(cxR, baseY - maxH - 14);
+  ctx.moveTo(cxL - 10, baseY);
+  ctx.lineTo(cxR + 10, baseY);
+  ctx.stroke();
+
+  // 气体区域（温度着色：蓝冷红热）
+  const tt = Math.min(1, Math.max(0, (st.T - 150) / 450));
+  const gasCol = `rgba(${Math.round(125 + tt * 123)}, ${Math.round(211 - tt * 144)}, ${Math.round(252 - tt * 139)}, 0.28)`;
+  ctx.fillStyle = gasCol;
+  ctx.fillRect(cxL + 2, baseY - h, cxR - cxL - 4, h);
+
+  // 分子热运动（26 个伪随机粒子，速率 ∝ √T）
+  const speedF = 0.5 + Math.sqrt(st.T) / 7;
+  ctx.fillStyle = "#334155";
+  for (let i = 0; i < 26; i++) {
+    const bx = (i * 0.61803) % 1;
+    const by = (i * 0.75488) % 1;
+    const px = cxL + 8 + bx * (cxR - cxL - 16) + 6 * Math.sin(st.t * speedF * (2.2 + (i % 4)) + i * 1.7);
+    const py = baseY - 8 - by * Math.max(10, h - 16) + 6 * Math.cos(st.t * speedF * (1.8 + (i % 3)) + i * 2.3);
+    if (py > baseY - h + 6 && py < baseY - 6) {
+      ctx.beginPath();
+      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 活塞（厚板 + 杆 + 把手）
+  const pisY = baseY - h;
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(cxL + 1, pisY - 12, cxR - cxL - 2, 12);
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillRect((cxL + cxR) / 2 - 4, pisY - 12 - 34, 8, 34);
+  ctx.fillRect((cxL + cxR) / 2 - 22, pisY - 12 - 40, 44, 8);
+
+  // 加热火焰 / 冷却冰块
+  if (heating) {
+    for (let fi = 0; fi < 4; fi++) {
+      const fx = cxL + 18 + fi * ((cxR - cxL - 36) / 3);
+      const flick = 8 * Math.sin(st.t * 9 + fi * 2.1);
+      ctx.fillStyle = fi % 2 === 0 ? "#f97316" : "#fbbf24";
+      ctx.beginPath();
+      ctx.moveTo(fx - 9, baseY + 4);
+      ctx.quadraticCurveTo(fx, baseY + 4 - (26 + flick), fx + 9, baseY + 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (cooling) {
+    ctx.fillStyle = "#7dd3fc";
+    for (let fi = 0; fi < 3; fi++) {
+      const fx = cxL + 26 + fi * ((cxR - cxL - 52) / 2);
+      ctx.beginPath();
+      ctx.roundRect(fx, baseY - 12, 22, 14, 3);
+      ctx.fill();
+    }
+  }
+
+  // 温度计（右侧竖条）
+  const thX = cxR + 40;
+  const thTop = baseY - 2.9 * ppm;
+  const thBot = baseY;
+  const frac = Math.min(1, Math.max(0, (st.T - 150) / 450));
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(thX - 7, thTop, 14, thBot - thTop);
+  const grad = ctx.createLinearGradient(0, thBot, 0, thTop);
+  grad.addColorStop(0, "#7dd3fc");
+  grad.addColorStop(1, "#ef4444");
+  ctx.fillStyle = grad;
+  ctx.fillRect(thX - 5, thBot - frac * (thBot - thTop), 10, frac * (thBot - thTop));
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`${st.T.toFixed(0)} K`, thX - 16, thBot - frac * (thBot - thTop) - 6);
+
+  // 数据栏
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(
+    `P=${st.P.toFixed(1)} kPa    V=${st.V.toFixed(1)} L    T=${st.T.toFixed(0)} K    PV/T=${((st.P * st.V) / st.T).toFixed(2)}（=nR 恒定）`,
+    20,
+    view.height - 10,
+  );
+}
+
+/** 光的折射与全反射：上下介质着色 + 入射/折射/反射光线 + 角度弧 + 光子动点 */
+function drawOptics(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as OpticsState;
+  const { n1, n2, theta1 } = engine.params;
+  const [pxs, pys] = w2s(view, 2.1, 1.55); // 入射点 P
+  const ifaceY = w2s(view, 0, 1.55)[1];
+
+  // 介质着色（折射率越大越"稠密"）
+  ctx.fillStyle = `rgba(14,124,102,${0.04 + Math.min(0.16, (n1 - 1) * 0.14)})`;
+  ctx.fillRect(0, 0, view.width, ifaceY);
+  ctx.fillStyle = `rgba(29,78,216,${0.04 + Math.min(0.16, (n2 - 1) * 0.09)})`;
+  ctx.fillRect(0, ifaceY, view.width, view.height - ifaceY);
+  // 界面
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, ifaceY);
+  ctx.lineTo(view.width, ifaceY);
+  ctx.stroke();
+  // 法线（虚线）
+  ctx.strokeStyle = "#94a3b8";
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(pxs, pys - 190);
+  ctx.lineTo(pxs, pys + 190);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const th1 = (theta1 * Math.PI) / 180;
+  const th2 = st.tir ? 0 : st.theta2;
+  const len1 = 190;
+
+  // 入射光线（青）
+  const ix = pxs - Math.sin(th1) * len1;
+  const iy = pys - Math.cos(th1) * len1;
+  ctx.strokeStyle = "#0e7c66";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(ix, iy);
+  ctx.lineTo(pxs, pys);
+  ctx.stroke();
+  drawArrowHead(ctx, pxs - Math.sin(th1) * 24, pys - Math.cos(th1) * 24, Math.atan2(pys - iy, pxs - ix));
+
+  // 反射光线（琥珀；TIR 时全亮）
+  ctx.globalAlpha = st.tir ? 1 : 0.45;
+  segArrow(ctx, pxs, pys, pxs + Math.sin(th1) * 120, pys - Math.cos(th1) * 120, "#f59e0b", st.tir ? 3 : 2);
+  ctx.globalAlpha = 1;
+
+  // 折射光线（蓝；TIR 时消失）
+  if (!st.tir) {
+    segArrow(ctx, pxs, pys, pxs + Math.sin(th2) * 150, pys + Math.cos(th2) * 150, "#1d4ed8", 3);
+  } else {
+    ctx.fillStyle = "#dc2626";
+    ctx.font = "bold 20px system-ui";
+    ctx.fillText("⚡ 全反射 TIR", pxs + 40, pys + 60);
+  }
+
+  // 光子动点（沿入射+折射/反射路径流动）
+  const speed = 2.4;
+  ctx.fillStyle = "#0e7c66";
+  for (let k = 0; k < 3; k++) {
+    const d = ((st.t * 110 * speed) % (len1 / 3)) + k * (len1 / 3) + 12;
+    if (d < len1) {
+      ctx.beginPath();
+      ctx.arc(ix + Math.sin(th1) * d, iy + Math.cos(th1) * d, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (!st.tir) {
+    ctx.fillStyle = "#1d4ed8";
+    for (let k = 0; k < 2; k++) {
+      const d = ((st.t * 95 * speed) % 75) + k * 75 + 10;
+      if (d < 150) {
+        ctx.beginPath();
+        ctx.arc(pxs + Math.sin(th2) * d, pys + Math.cos(th2) * d, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 角度弧与标注
+  ctx.strokeStyle = "#0e7c66";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(pxs, pys, 44, -Math.PI / 2, -Math.PI / 2 + th1);
+  ctx.stroke();
+  ctx.fillStyle = "#0e7c66";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`θ₁=${theta1}°`, pxs - 76, pys - 56);
+  if (!st.tir) {
+    ctx.strokeStyle = "#1d4ed8";
+    ctx.beginPath();
+    ctx.arc(pxs, pys, 40, Math.PI / 2 - th2, Math.PI / 2);
+    ctx.stroke();
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillText(`θ₂=${((th2 * 180) / Math.PI).toFixed(1)}°`, pxs + 14, pys + 64);
+  }
+  // 介质标签
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(`n₁=${n1.toFixed(2)}（上方）`, 24, ifaceY - 12);
+  ctx.fillText(`n₂=${n2.toFixed(2)}（下方）`, 24, ifaceY + 20);
+  if (st.thetaC !== null) {
+    ctx.fillStyle = st.tir ? "#dc2626" : "#475569";
+    ctx.fillText(`θc=${((st.thetaC * 180) / Math.PI).toFixed(1)}°`, view.width - 120, ifaceY - 12);
+  }
+  // 数据栏
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(
+    st.tir
+      ? `全反射：n₁sinθ₁=${(n1 * st.sin1).toFixed(3)} > n₂ —— 折射光消失，能量全部返回`
+      : `n₁sinθ₁=${(n1 * st.sin1).toFixed(3)} = n₂sinθ₂=${(n2 * st.sin2).toFixed(3)}（斯涅尔定律）`,
+    20,
+    view.height - 10,
+  );
+}
+
+/** 光电效应：紫外灯 → 光子波列 → 金属板 → 逸出电子 → 阳极收集 */
+function drawPhoto(ctx: CanvasRenderingContext2D, engine: Engine, view: View) {
+  const st = engine.state as PhotoState;
+  const { W0, nu, I } = engine.params;
+  const lampX = 92;
+  const lampY = 150;
+  const plateX = 320;
+  const plateTop = 96;
+  const plateBot = 340;
+  const anodeX = 560;
+
+  // 灯罩（梯形 + 出光口）
+  ctx.fillStyle = "#334155";
+  ctx.beginPath();
+  ctx.moveTo(lampX - 34, lampY - 30);
+  ctx.lineTo(lampX + 6, lampY - 16);
+  ctx.lineTo(lampX + 6, lampY + 16);
+  ctx.lineTo(lampX - 34, lampY + 30);
+  ctx.closePath();
+  ctx.fill();
+  const beamCol = freqColor(nu);
+  ctx.fillStyle = beamCol;
+  ctx.fillRect(lampX + 4, lampY - 14, 8, 28);
+  ctx.fillStyle = "#475569";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText("光源", lampX - 46, lampY + 48);
+
+  // 金属板（逸出功着色 + 阴影质感）
+  const grad = ctx.createLinearGradient(plateX - 6, 0, plateX + 10, 0);
+  grad.addColorStop(0, "#64748b");
+  grad.addColorStop(0.5, "#94a3b8");
+  grad.addColorStop(1, "#475569");
+  ctx.fillStyle = grad;
+  ctx.fillRect(plateX, plateTop, 14, plateBot - plateTop);
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`金属板`, plateX - 22, plateTop - 10);
+  ctx.fillStyle = "#475569";
+  ctx.fillText(`W₀=${W0.toFixed(2)} eV`, plateX - 24, plateBot + 18);
+
+  // 光子波列（2~4 条正弦波从灯飞向板，频率越高颜色越紫）
+  const nWave = Math.max(1, Math.round(I * 2.2));
+  const gap = plateX - 8 - (lampX + 10);
+  ctx.strokeStyle = beamCol;
+  for (let w = 0; w < nWave; w++) {
+    const phase = (st.t * 160 + w * (gap / nWave)) % (gap + 60);
+    const x0 = lampX + 10 + phase;
+    if (x0 > plateX - 6) continue;
+    const y0 = lampY + (w - (nWave - 1) / 2) * 22;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let d = 0; d <= 34; d += 2) {
+      const xx = x0 + d;
+      const yy = y0 + 7 * Math.sin((xx - x0) * 0.55 + st.t * 12);
+      if (d === 0) ctx.moveTo(xx, yy);
+      else ctx.lineTo(xx, yy);
+      if (xx >= plateX - 6) break;
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = beamCol;
+  ctx.font = "bold 12px system-ui";
+  ctx.fillText(`hν=${st.eph.toFixed(2)} eV`, lampX + 20, lampY - 34);
+
+  // 光电子（逸出时从板右侧飞向阳极，间距∝光强，速度∝√EK）
+  if (st.emitted) {
+    const flight = anodeX - plateX - 18;
+    const spd = 60 + Math.sqrt(st.ek) * 160;
+    ctx.fillStyle = "#06b6d4";
+    for (let k = 0; k < 5; k++) {
+      const d = ((st.t * spd + k * (flight / 4)) % flight);
+      const ey = plateTop + 30 + ((k * 53) % (plateBot - plateTop - 60));
+      const alpha = 1 - d / flight / 1.6;
+      ctx.globalAlpha = Math.max(0.25, alpha);
+      ctx.beginPath();
+      ctx.arc(plateX + 18 + d, ey + 6 * Math.sin(d * 0.09 + k), 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // 阳极（+）
+    ctx.fillStyle = "#0e7c66";
+    ctx.fillRect(anodeX, plateTop + 20, 8, plateBot - plateTop - 40);
+    ctx.font = "bold 16px system-ui";
+    ctx.fillText("+", anodeX + 14, (plateTop + plateBot) / 2);
+    ctx.font = "bold 12px system-ui";
+    ctx.fillText("阳极（收集）", anodeX - 26, plateBot + 18);
+    // 微安表
+    ctx.strokeStyle = "#0e7c66";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(anodeX + 70, 80, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    const needle = -1.2 + Math.min(1, I / 2) * 2.4;
+    ctx.beginPath();
+    ctx.moveTo(anodeX + 70, 80);
+    ctx.lineTo(anodeX + 70 + Math.cos(needle) * 20, 80 + Math.sin(needle) * 20);
+    ctx.stroke();
+    ctx.fillStyle = "#0e7c66";
+    ctx.fillText(`${(I * 12).toFixed(0)} μA`, anodeX + 48, 124);
+  } else {
+    ctx.fillStyle = "#dc2626";
+    ctx.font = "bold 15px system-ui";
+    ctx.fillText("✕ 无光电子逸出（hν < W₀）", plateX + 40, lampY + 8);
+  }
+
+  // 数据栏
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(
+    `hν=${st.eph.toFixed(2)} eV    W₀=${W0.toFixed(2)} eV    EK=hν−W₀=${st.ek.toFixed(2)} eV    Uc=${st.ek.toFixed(2)} V    ν₀=${(st.nu0 / 1e14).toFixed(2)}×10¹⁴ Hz`,
+    20,
+    view.height - 10,
+  );
 }
 
 /** 命中检测：返回被按住的对象 */

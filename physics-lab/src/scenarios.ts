@@ -749,4 +749,169 @@ export const SCENARIOS: Scenario[] = [
       },
     ],
   },
+  {
+    id: "magnet-01",
+    title: "有界磁场中的圆周运动",
+    grade: "高二",
+    textbook: "人教版选择性必修二 第一章 安培力与洛伦兹力",
+    kind: "magnet",
+    world: { g: 9.8, pixelsPerMeter: 90 },
+    params: [
+      { key: "v", label: "射入速度 v", min: 0.5, max: 5, step: 0.1, default: 3, unit: "m/s" },
+      { key: "B", label: "磁感应强度 B", min: 0.5, max: 3, step: 0.1, default: 1, unit: "T" },
+      { key: "qm", label: "比荷 q/m（演示标度）", min: 0.5, max: 3, step: 0.1, default: 1, unit: "C/kg" },
+      { key: "theta", label: "入射角 θ（与边界夹角）", min: 15, max: 75, step: 1, default: 45, unit: "°" },
+    ],
+    questions: [
+      {
+        prompt: "半径和周期各由谁决定？把 v 拉大周期会变吗？",
+        answer:
+          "R=mv/(qB)：与 v 成正比、与 B 成反比；T=2πm/(qB)：**与 v、R 无关**！把 v 从 3 拉到 5：轨道变大变胖，但转一圈的时间纹丝不动——回旋加速器能越转越快却不用换射频频率，靠的就是这个性质。",
+      },
+      {
+        prompt: "入射角 θ 越小，出射点离入射点越远还是越近？",
+        answer:
+          "越近！出射点距离 d=2R·sinθ：θ=90°（垂直边界射入）时走半圆，d=2R 最大；θ 越小越贴近边界「擦边」，弦越短，d→0。把 θ 从 75° 拉到 15° 看轨迹：从胖半圆压成一条贴边的小弧。",
+      },
+      {
+        prompt: "盯住图表里的速率曲线：为什么是一条水平线？",
+        answer:
+          "洛伦兹力 F=qvB 永远垂直速度——只拐弯、不做功，速率恒定，动能不变。图表里 v 是水平线而 vy 在正弦摆动，说明「力只改变方向不改变快慢」。这也是复合场里「能否用动能定理」的分水岭：洛伦兹力永远不写进 W。",
+      },
+    ],
+  },
+  {
+    id: "emind-01",
+    title: "导体棒切割磁感线（电磁阻尼与驱动）",
+    grade: "高二",
+    textbook: "人教版选择性必修二 第二章 电磁感应",
+    kind: "emind",
+    world: { g: 9.8, pixelsPerMeter: 80 },
+    params: [
+      {
+        key: "mode", label: "模式", min: 0, max: 1, step: 1, default: 0, unit: "",
+        options: [{ label: "只给初速度（电磁阻尼）", value: 0 }, { label: "恒力拉动（趋向匀速）", value: 1 }],
+      },
+      { key: "v0", label: "初速度 v₀（阻尼模式）", min: 0, max: 5, step: 0.1, default: 2, unit: "m/s" },
+      { key: "F", label: "外力 F（拉动模式）", min: 0, max: 4, step: 0.1, default: 1.5, unit: "N" },
+      { key: "B", label: "磁感应强度 B", min: 0.5, max: 3, step: 0.1, default: 1, unit: "T" },
+      { key: "L", label: "导轨间距 L", min: 0.5, max: 2, step: 0.05, default: 1, unit: "m" },
+      { key: "R", label: "回路总电阻 R", min: 0.5, max: 5, step: 0.1, default: 2, unit: "Ω" },
+      { key: "m", label: "导体棒质量 m", min: 0.1, max: 2, step: 0.05, default: 0.5, unit: "kg" },
+    ],
+    questions: [
+      {
+        prompt: "只给初速度，棒为什么会自己慢下来？最后能完全停住吗？",
+        answer:
+          "感应电流 I=BLv/R 受安培力 F安=B²L²v/R——与 v 成正比、方向相反（楞次定律「来拒去留」）。这是指数衰减：v(t)=v₀e^(−t/τ)，τ=mR/(B²L²)。理论上永远停不到 0（指数只趋近），但 5τ 后已不足 1%——实际上等于停了。",
+      },
+      {
+        prompt: "恒力拉动时最终匀速速度多大？把 B 加强，这个速度变快还是变慢？",
+        answer:
+          "v∞=FR/(B²L²)：a=0 时 F=BIL。注意 **B 越大 v∞ 越小**——磁场越强「电磁刹车」越狠。F 加倍 v∞ 加倍；R 加大 v∞ 也加倍（阻尼变弱）。默认参数 v∞=1.5×2/1=3 m/s。",
+      },
+      {
+        prompt: "通过回路的电荷量 q 跟快慢有关吗？",
+        answer:
+          "无关！q=∫I·dt=BL·Δx/R——只看位移，不看时间。慢慢推和猛推同样 1 m，通过的电荷一样多。这是电磁感应计算题的常考结论：q 用位移求（BLΔx/R），热量 Q 用能量守恒求（安培力做的功），两条路别混。",
+      },
+    ],
+  },
+  {
+    id: "gas-01",
+    title: "理想气体状态方程（等温·等压·等容）",
+    grade: "高三",
+    textbook: "人教版选择性必修三 第二章 气体、固体和液体",
+    kind: "gas",
+    world: { g: 9.8, pixelsPerMeter: 150 },
+    params: [
+      {
+        key: "mode", label: "过程", min: 0, max: 2, step: 1, default: 0, unit: "",
+        options: [{ label: "等温压缩（玻意耳）", value: 0 }, { label: "等压加热（盖-吕萨克）", value: 1 }, { label: "等容加热（查理）", value: 2 }],
+      },
+      { key: "n", label: "物质的量 n", min: 0.5, max: 3, step: 0.1, default: 1, unit: "mol" },
+      { key: "T", label: "温度 T", min: 150, max: 600, step: 5, default: 300, unit: "K" },
+      { key: "V", label: "体积 V", min: 5, max: 60, step: 0.2, default: 24.6, unit: "L" },
+    ],
+    questions: [
+      {
+        prompt: "等温下把体积从 24.6 L 压到一半，压强怎么变？",
+        answer:
+          "翻倍：玻意耳定律 pV=常数，V 减半则 p 加倍（101.4→202.8 kPa）。活塞越往下压，分子更密、撞壁更频繁——压强是「密集程度×撞击力度」的宏观表现。试试滑杆从 24.6 拉到 12.3，看压强读数。",
+      },
+      {
+        prompt: "等压加热时活塞为什么自己会往上走？",
+        answer:
+          "活塞平衡要求气体压强恒等于（大气压+活塞重产生的压强），所以过程被「锁死」在等压线上。T 升高分子撞得更猛，体积必须膨胀来稀释撞击密度才能维持压强不变——这就是盖-吕萨克定律 V/T=常数的微观图像。T 300→600 K，V 恰好翻倍到 49.2 L。",
+      },
+      {
+        prompt: "为什么三个实验的 PV/T 都是不变的 8.314？",
+        answer:
+          "PV/T=nR 是三个实验定律的共同内核（理想气体状态方程），无论走哪条路径都守恒。注意内能 U=3nRT/2 只由温度决定（单原子理想气体）：等温压缩内能不变，外界做的功全部变成放出的热量；等容加热做的功为零，吸热全部变成内能。",
+      },
+    ],
+  },
+  {
+    id: "optics-01",
+    title: "光的折射与全反射",
+    grade: "高二",
+    textbook: "人教版选择性必修一 第四章 光",
+    kind: "optics",
+    world: { g: 9.8, pixelsPerMeter: 150 },
+    params: [
+      { key: "n1", label: "上方介质折射率 n₁", min: 1, max: 2, step: 0.01, default: 1, unit: "" },
+      { key: "n2", label: "下方介质折射率 n₂", min: 1.2, max: 2.42, step: 0.01, default: 1.5, unit: "" },
+      { key: "theta1", label: "入射角 θ₁", min: 5, max: 85, step: 1, default: 40, unit: "°" },
+    ],
+    questions: [
+      {
+        prompt: "光从空气进入玻璃，折射角为什么变小？反过来呢？",
+        answer:
+          "n₁sinθ₁=n₂sinθ₂：光密介质 n 大，sinθ₂ 变小→折射角偏向法线。把 n₁/n₂ 对调（1.5→1.0）：光从光密进光疏，折射角反而变大，远离法线——并且出现了临界角 θc=arcsin(1/1.5)=41.8°。",
+      },
+      {
+        prompt: "全反射要同时满足哪两个条件？",
+        answer:
+          "① 光从光密介质射向光疏介质（n₁>n₂）；② 入射角大于临界角 θc=arcsin(n₂/n₁)。缺一不可。默认 n₁=1 永远不可能全反射——先对调折射率，再把 θ₁ 拉过 41.8°，折射光瞬间消失、能量全部反射。",
+      },
+      {
+        prompt: "钻石的折射率 2.42，为什么它特别「闪」？",
+        answer:
+          "n=2.42 → θc=arcsin(1/2.42)=24.4°，临界角极小——进入钻石的光绝大部分入射角超过 24.4°，在刻面间反复全反射才射出，把色散的光集中从顶部「泼」向观者。把 n₂ 拉到 2.42 看看临界角多小。光纤通信、海市蜃楼、水下看天是个圆锥，全是同一个临界角。",
+      },
+    ],
+  },
+  {
+    id: "photo-01",
+    title: "光电效应与光的粒子性",
+    grade: "高三",
+    textbook: "人教版选择性必修三 第四章 原子结构和波粒二象性",
+    kind: "photo",
+    world: { g: 9.8, pixelsPerMeter: 150 },
+    params: [
+      {
+        key: "W0", label: "金属（逸出功）", min: 1.9, max: 4.3, step: 0.01, default: 2.25, unit: "eV",
+        options: [{ label: "铯 1.90 eV", value: 1.9 }, { label: "钾 2.25 eV", value: 2.25 }, { label: "钠 2.30 eV", value: 2.3 }, { label: "锌 4.30 eV", value: 4.3 }],
+      },
+      { key: "nu", label: "光频率 ν", min: 1, max: 15, step: 0.1, default: 6, unit: "×10¹⁴ Hz" },
+      { key: "I", label: "光强（光子数率）", min: 0.2, max: 2, step: 0.1, default: 1, unit: "" },
+    ],
+    questions: [
+      {
+        prompt: "把光强拉满但频率调低，电子出得来吗？",
+        answer:
+          "出不来！能否逸出只看 hν 与 W₀ 的大小——ν=3×10¹⁴ Hz 时 hν=1.24 eV，连铯（1.9 eV）都打不动，光强再大也只是「很多个不够能量的光子」。这就是经典波动理论解释不了的截止频率：波动说认为能量该积累，实际上一个电子只吸收一个光子，一次交付。",
+      },
+      {
+        prompt: "EK–ν 图像长什么样？斜率和截距有什么物理意义？",
+        answer:
+          "一条直线：EK=hν−W₀。斜率是 h（普朗克常数，对任何金属都一样），横轴截距是截止频率 ν₀=W₀/h，纵轴截距 −W₀。密立根正是用这套直线测出了 h，与普朗克黑体辐射值完全一致——爱因斯坦 1921 年的诺奖就是给光电效应方程的。",
+      },
+      {
+        prompt: "遏止电压 Uc 和光强有关吗？",
+        answer:
+          "无关。Uc=EK/e=hν/e−W₀/e，只由频率和金属决定；光强只决定光电子的**数目**（饱和电流大小）。一句话记牢：「频率管能不能出、出多快；光强管出多少」。",
+      },
+    ],
+  },
 ];

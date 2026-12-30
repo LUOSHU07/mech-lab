@@ -13,6 +13,10 @@ export const PLANK_LEN = 3;
 
 /** 地球半径（m）——轨道实验的地心系标尺 */
 export const EARTH_R = 6.371e6;
+/** 理想气体普适常数 J/(mol·K) */
+export const GAS_R = 8.314;
+/** 普朗克常数的电子伏特表达 h = 4.1357×10⁻¹⁵ eV·s */
+export const PHOTO_H_EV = 4.135667696e-15;
 /** 单摆悬点的世界坐标（m）：renderer 与拖拽共用同一锚点 */
 export const PENDULUM_PIVOT: [number, number] = [2.0, 3.8];
 /** 交变电场偏转：极板左端 x 与出口-荧光屏间距（m） */
@@ -346,6 +350,87 @@ export interface WaveState {
   probeV: number;
 }
 
+/** 有界磁场圆周：粒子从边界 O 点射入上半平面匀强磁场，洛伦兹力提供向心力（每步闭式旋转，圆弧零漂移） */
+export interface MagnetState {
+  kind: "magnet";
+  t: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** 角速率 ω=qB/m（每步顺时针旋转 ωdt） */
+  omega: number;
+  /** 轨道半径 R=mv/(qB) */
+  R: number;
+  phase: "inField" | "exited";
+  /** 出射点到入射点的水平距离，未出射为 null */
+  exitX: number | null;
+  trail: [number, number][];
+  private_lastTrailT: number;
+}
+
+/** 电磁感应导体棒：EMF=BLv，安培力 B²L²v/R 构成线性阻尼 → 每步闭式指数解（精确到达 v∞/停止） */
+export interface EmindState {
+  kind: "emind";
+  t: number;
+  x: number;
+  v: number;
+  /** 感应电动势 BLv (V) */
+  emf: number;
+  /** 感应电流 (A) */
+  i: number;
+  /** 安培力 (N)，方向与 v 相反 */
+  fa: number;
+  /** 累计通过电荷量 (C) */
+  q: number;
+  /** 累计焦耳热 (J) */
+  heat: number;
+}
+
+/** 理想气体：准静态过程，P=nRT/V 每步重算，T/V 以时间常数 0.5s 弛豫到模式目标 */
+export interface GasState {
+  kind: "gas";
+  t: number;
+  /** 当前温度 (K) */
+  T: number;
+  /** 当前体积 (L) */
+  V: number;
+  /** reset 时刻基准温度/体积（等温锁 T0、等容锁 V0、等压按 V0·T/T0 膨胀） */
+  T0: number;
+  V0: number;
+  /** 压强 (kPa) */
+  P: number;
+}
+
+/** 光的折射与全反射：斯涅尔定律每步由滑杆参数即时重算（无积分，参数即状态） */
+export interface OpticsState {
+  kind: "optics";
+  t: number;
+  /** 折射角 (rad)，全反射时无意义 */
+  theta2: number;
+  /** 是否全反射 */
+  tir: boolean;
+  sin1: number;
+  sin2: number;
+  /** 临界角 (rad)，仅 n₁>n₂ 时存在 */
+  thetaC: number | null;
+}
+
+/** 光电效应：EK=hν−W₀ 精确解；count 为示意光电子计数（∝ 光强） */
+export interface PhotoState {
+  kind: "photo";
+  t: number;
+  /** 光子能量 (eV) */
+  eph: number;
+  /** 最大初动能 (eV) */
+  ek: number;
+  emitted: boolean;
+  /** 截止频率 (Hz) */
+  nu0: number;
+  /** 逸出光电子示意计数 */
+  count: number;
+}
+
 export type SimState =
   | FreeFallState
   | InclineState
@@ -369,7 +454,12 @@ export type SimState =
   | MomentumExpState
   | ElevatorState
   | EnginePowerState
-  | WaveState;
+  | WaveState
+  | MagnetState
+  | EmindState
+  | GasState
+  | OpticsState
+  | PhotoState;
 
 /** 球半径（m）——质量的立方根缩放，渲染与碰撞共用 */
 export function ballRadius(m: number): number {
@@ -509,6 +599,72 @@ export class Engine {
         return { kind: "enginePower", t: 0, x: 0, v: 0, a: 0, F: 0, phase: p.mode === 0 ? "constP" : "constA" };
       case "wave":
         return { kind: "wave", t: 0, probeY: 0, probeV: 0 };
+      case "magnet": {
+        const th = (p.theta * Math.PI) / 180;
+        const omega = p.qm * p.B;
+        return {
+          kind: "magnet",
+          t: 0,
+          x: 0,
+          y: 0,
+          vx: p.v * Math.cos(th),
+          vy: p.v * Math.sin(th),
+          omega,
+          R: p.v / omega,
+          phase: "inField",
+          exitX: null,
+          trail: [],
+          private_lastTrailT: 0,
+        };
+      }
+      case "emind": {
+        const v0 = p.mode === 1 ? 0 : p.v0; // 恒力模式从静止被拉动；阻尼模式带初速度
+        const bl2 = p.B * p.L * (p.B * p.L);
+        return {
+          kind: "emind",
+          t: 0,
+          x: 0,
+          v: v0,
+          emf: p.B * p.L * v0,
+          i: (p.B * p.L * v0) / p.R,
+          fa: (bl2 * v0) / p.R,
+          q: 0,
+          heat: 0,
+        };
+      }
+      case "gas": {
+        const P = (p.n * GAS_R * p.T) / p.V;
+        return { kind: "gas", t: 0, T: p.T, V: p.V, T0: p.T, V0: p.V, P };
+      }
+      case "optics": {
+        const th1 = (p.theta1 * Math.PI) / 180;
+        const s1 = Math.sin(th1);
+        const s2 = (p.n1 * s1) / p.n2;
+        const tir = p.n1 > p.n2 && s1 > p.n2 / p.n1 + 1e-12;
+        return {
+          kind: "optics",
+          t: 0,
+          theta2: Math.asin(Math.min(1, s2)),
+          tir,
+          sin1: s1,
+          sin2: Math.min(1, s2),
+          thetaC: p.n1 > p.n2 ? Math.asin(p.n2 / p.n1) : null,
+        };
+      }
+      case "photo": {
+        const f = p.nu * 1e14;
+        const eph = PHOTO_H_EV * f;
+        const ek = Math.max(0, eph - p.W0);
+        return {
+          kind: "photo",
+          t: 0,
+          eph,
+          ek,
+          emitted: ek > 0,
+          nu0: p.W0 / PHOTO_H_EV,
+          count: 0,
+        };
+      }
       case "spring":
         return { kind: "spring", t: 0, x: p.x0, v: 0 };
       case "pendulum": {
@@ -802,6 +958,31 @@ export class Engine {
           { label: "探针位移 y (m)", color: "#0e7c66", points: [] },
           { label: "探针速度 v (m/s)", color: "#1d4ed8", points: [] },
         ];
+      case "magnet":
+        return [
+          { label: "v 速率 (m/s)", color: "#0e7c66", points: [] },
+          { label: "vy 竖直分量 (m/s)", color: "#9333ea", points: [] },
+        ];
+      case "emind":
+        return [
+          { label: "v 棒速 (m/s)", color: "#0e7c66", points: [] },
+          { label: "I 感应电流 (A)", color: "#dc2626", points: [] },
+        ];
+      case "gas":
+        return [
+          { label: "P 压强 (kPa)", color: "#dc2626", points: [] },
+          { label: "V 体积 (L)", color: "#0e7c66", points: [] },
+        ];
+      case "optics":
+        return [
+          { label: "sinθ₁ (入射)", color: "#0e7c66", points: [] },
+          { label: "sinθ₂ (折射)", color: "#1d4ed8", points: [] },
+        ];
+      case "photo":
+        return [
+          { label: "hν 光子能量 (eV)", color: "#7c3aed", points: [] },
+          { label: "EK 最大初动能 (eV)", color: "#dc2626", points: [] },
+        ];
     }
   }
 
@@ -861,6 +1042,21 @@ export class Engine {
         break;
       case "wave":
         this.stepWave(dt);
+        break;
+      case "magnet":
+        this.stepMagnet(dt);
+        break;
+      case "emind":
+        this.stepEmind(dt);
+        break;
+      case "gas":
+        this.stepGas(dt);
+        break;
+      case "optics":
+        this.stepOptics(dt);
+        break;
+      case "photo":
+        this.stepPhoto(dt);
         break;
       case "collision":
         this.stepCollision(dt);
@@ -1151,6 +1347,139 @@ export class Engine {
     const ph = (2 * Math.PI * (PROBE_X / lambda - f * st.t));
     st.probeY = A * Math.sin(ph);
     st.probeV = -A * 2 * Math.PI * f * Math.cos(ph);
+  }
+
+  /** 有界磁场圆周：匀速圆周运动有闭式解——每步把位矢与速度绕圆心精确旋转 ωdt，圆弧零累积漂移 */
+  private stepMagnet(dt: number) {
+    const st = this.state as MagnetState;
+    const { v, B, qm, theta } = this.params;
+    // 滑杆实时生效：参数变化即按新参数重新入射（等效 reset，不打断运行）
+    const omega = qm * B;
+    if (Math.abs(st.omega - omega) > 1e-12 || Math.abs(Math.hypot(st.vx, st.vy) - v) > 1e-9) {
+      const th = (theta * Math.PI) / 180;
+      st.omega = omega;
+      st.R = v / omega;
+      st.t = 0;
+      st.x = 0;
+      st.y = 0;
+      st.vx = v * Math.cos(th);
+      st.vy = v * Math.sin(th);
+      st.phase = "inField";
+      st.exitX = null;
+      st.trail = [];
+      st.private_lastTrailT = 0;
+    }
+    if (st.phase !== "inField") return;
+    st.t += dt;
+    const phi = st.omega * dt;
+    const c = Math.cos(phi);
+    const s = Math.sin(phi);
+    // 圆心 C = (x + vy/ω, y − vx/ω)（相对位矢 = −(vy,−vx)/ω，指向圆心即受力方向）
+    const cx = st.x + st.vy / st.omega;
+    const cy = st.y - st.vx / st.omega;
+    const rx = st.x - cx;
+    const ry = st.y - cy;
+    // 顺时针旋转（B 垂直纸面向外 + q>0 时速度顺时针进动）
+    const nrx = rx * c + ry * s;
+    const nry = -rx * s + ry * c;
+    const nx = nrx + cx;
+    const ny = nry + cy;
+    const nvx = st.vx * c + st.vy * s;
+    const nvy = -st.vx * s + st.vy * c;
+    // 越界检测（世界坐标 y = cy + r'y 落到边界下方）：线性插值求出射点
+    const wyOld = cy + ry;
+    const wyNew = cy + nry;
+    if (wyNew <= 0 && wyOld > 0) {
+      const frac = wyOld / (wyOld - wyNew);
+      st.exitX = rx + frac * (nrx - rx) + cx;
+      st.phase = "exited";
+      st.x = st.exitX;
+      st.y = 0;
+      st.vx = nvx;
+      st.vy = nvy;
+      this.pulse("射出磁场", 0.4);
+      return;
+    }
+    st.x = nx;
+    st.y = ny;
+    st.vx = nvx;
+    st.vy = nvy;
+    if (st.t - st.private_lastTrailT >= 0.05) {
+      st.trail.push([st.x, st.y]);
+      if (st.trail.length > 600) st.trail.shift();
+      st.private_lastTrailT = st.t;
+    }
+  }
+
+  /** 电磁感应导体棒：dv/dt=(F−k·v)/m 是线性 ODE，每步用闭式指数解（数值上精确命中 v∞ 与停止） */
+  private stepEmind(dt: number) {
+    const st = this.state as EmindState;
+    const { mode, F, B, L, R, m } = this.params;
+    const BL = B * L;
+    const bl2 = BL * BL;
+    const tau = (m * R) / bl2; // 时间常数 τ = mR/(B²L²)
+    const vInf = mode === 1 ? (F * R) / bl2 : 0; // 恒力末速 v∞ = FR/(B²L²)
+    st.t += dt;
+    const decay = Math.exp(-dt / tau);
+    const vNew = vInf + (st.v - vInf) * decay;
+    // 精确位移：∫(v∞+(v−v∞)e^(−t/τ))dt = v∞·dt + (v−v∞)·τ·(1−e^(−dt/τ))
+    st.x += vInf * dt + (st.v - vInf) * tau * (1 - decay);
+    // 电荷量/热量用梯形积分（v 每步精确，误差仅梯形二阶小量）
+    const i0 = (BL * st.v) / R;
+    const i1 = (BL * vNew) / R;
+    st.q += ((i0 + i1) / 2) * dt;
+    st.heat += (((i0 * i0 + i1 * i1) / 2) * R) * dt;
+    st.v = vNew;
+    st.emf = BL * st.v;
+    st.i = i1;
+    st.fa = (bl2 * st.v) / R;
+    // 导轨有限长（渲染区约 6.5m）：滑出即停
+    if (st.x > 6.5) {
+      st.x = 6.5;
+      this.running = false;
+      this.pulse("滑出导轨末端", 0.4);
+    }
+  }
+
+  /** 理想气体准静态过程：目标态由模式决定，T/V 以 τ=0.5s 弛豫；P=nRT/V 每步精确重算 */
+  private stepGas(dt: number) {
+    const st = this.state as GasState;
+    const { mode, n, T, V } = this.params;
+    st.t += dt;
+    let tT = T;
+    let tV = V;
+    if (mode === 0) tT = st.T0; // 等温：锁 reset 温度，只响应 V 滑杆
+    else if (mode === 1) tV = st.V0 * (T / st.T0); // 等压：V=V₀·T/T₀，只响应 T 滑杆
+    else tV = st.V0; // 等容：锁 reset 体积，只响应 T 滑杆
+    const rel = Math.min(1, 2 * dt);
+    st.T += (tT - st.T) * rel;
+    st.V += (tV - st.V) * rel;
+    st.P = (n * GAS_R * st.T) / st.V; // V 以 L 计时结果恰为 kPa
+  }
+
+  /** 光的折射：无积分过程，滑杆参数即时重算斯涅尔定律与全反射判定 */
+  private stepOptics(dt: number) {
+    const st = this.state as OpticsState;
+    const { n1, n2, theta1 } = this.params;
+    st.t += dt;
+    const th1 = (theta1 * Math.PI) / 180;
+    st.sin1 = Math.sin(th1);
+    st.sin2 = Math.min(1, (n1 * st.sin1) / n2);
+    st.thetaC = n1 > n2 ? Math.asin(n2 / n1) : null;
+    st.tir = n1 > n2 && st.sin1 > n2 / n1 + 1e-12;
+    st.theta2 = st.tir ? 0 : Math.asin(st.sin2);
+  }
+
+  /** 光电效应：EK=hν−W₀ 精确解，count 为 ∝ 光强的示意计数 */
+  private stepPhoto(dt: number) {
+    const st = this.state as PhotoState;
+    const { W0, nu, I } = this.params;
+    st.t += dt;
+    st.eph = PHOTO_H_EV * nu * 1e14;
+    st.ek = Math.max(0, st.eph - W0);
+    st.emitted = st.ek > 0;
+    st.nu0 = W0 / PHOTO_H_EV;
+    if (st.emitted) st.count += I * 12 * dt;
   }
 
   private stepPendulum(dt: number) {
@@ -1544,6 +1873,26 @@ export class Engine {
       case "wave":
         this.series[0].points.push({ t: st.t, y: st.probeY });
         this.series[1].points.push({ t: st.t, y: st.probeV });
+        break;
+      case "magnet":
+        this.series[0].points.push({ t: st.t, y: Math.hypot(st.vx, st.vy) });
+        this.series[1].points.push({ t: st.t, y: st.vy });
+        break;
+      case "emind":
+        this.series[0].points.push({ t: st.t, y: st.v });
+        this.series[1].points.push({ t: st.t, y: st.i });
+        break;
+      case "gas":
+        this.series[0].points.push({ t: st.t, y: st.P });
+        this.series[1].points.push({ t: st.t, y: st.V });
+        break;
+      case "optics":
+        this.series[0].points.push({ t: st.t, y: st.sin1 });
+        this.series[1].points.push({ t: st.t, y: st.tir ? 0 : st.sin2 });
+        break;
+      case "photo":
+        this.series[0].points.push({ t: st.t, y: st.eph });
+        this.series[1].points.push({ t: st.t, y: st.ek });
         break;
       case "collision":
         this.series[0].points.push({ t: st.t, y: st.v1 });
@@ -2027,6 +2376,11 @@ export class Engine {
     if (this.scenario.kind === "spring") return this.readoutSpring();
     if (this.scenario.kind === "pendulum") return this.readoutPendulum();
     if (this.scenario.kind === "orbit") return this.readoutOrbit();
+    if (this.scenario.kind === "magnet") return this.readoutMagnet();
+    if (this.scenario.kind === "emind") return this.readoutEmind();
+    if (this.scenario.kind === "gas") return this.readoutGas();
+    if (this.scenario.kind === "optics") return this.readoutOptics();
+    if (this.scenario.kind === "photo") return this.readoutPhoto();
     if (this.scenario.kind === "collision") return this.readoutCollision();
     if (this.scenario.kind === "conveyor") return this.readoutConveyor();
     if (this.scenario.kind === "plank") return this.readoutPlank();
@@ -2779,6 +3133,105 @@ export class Engine {
       { label: "速度 v₁ / v₂", value: `${vFmt(p / m1)} / ${vFmt(p / m2)} m/s` },
       { label: "能量守恒核对 E₁+E₂−ΔE", value: `${(E1 + E2 - dE_J).toExponential(1)} J` },
       { label: "示意时间", value: `${st.t.toFixed(2)} s` },
+    ];
+  }
+
+  private readoutMagnet(): ReadoutLine[] {
+    const st = this.state as MagnetState;
+    const { v, B, qm, theta } = this.params;
+    const R = v / (qm * B);
+    const T = (2 * Math.PI) / (qm * B);
+    const th = (theta * Math.PI) / 180;
+    const dTheory = 2 * R * Math.sin(th);
+    return [
+      { label: "轨道半径 R=mv/(qB)", value: `${R.toFixed(3)} m` },
+      { label: "周期 T=2πm/(qB)", value: `${T.toFixed(3)} s` },
+      { label: "入射角 θ（与边界）", value: `${theta}°` },
+      { label: "理论出射距离 2R·sinθ", value: `${dTheory.toFixed(3)} m` },
+      { label: "实测出射距离", value: st.exitX !== null ? `${st.exitX.toFixed(3)} m` : "在磁场中" },
+      { label: "速率（恒定）", value: `${Math.hypot(st.vx, st.vy).toFixed(3)} m/s（洛伦兹力不做功）` },
+      { label: "状态", value: st.phase === "exited" ? "已射出磁场" : "圆周运动中" },
+    ];
+  }
+
+  private readoutEmind(): ReadoutLine[] {
+    const st = this.state as EmindState;
+    const { mode, F, B, L, R, m } = this.params;
+    const BL = B * L;
+    const bl2 = BL * BL;
+    const tau = (m * R) / bl2;
+    const vInf = mode === 1 ? (F * R) / bl2 : 0;
+    const wF = mode === 1 ? F * st.x : 0;
+    const dEk = 0.5 * m * (st.v * st.v - (mode === 1 ? 0 : (this.params.v0 as number) ** 2));
+    const residue = wF - dEk - st.heat;
+    return [
+      { label: "电动势 E=BLv", value: `${st.emf.toFixed(3)} V` },
+      { label: "感应电流 I=BLv/R", value: `${st.i.toFixed(3)} A` },
+      { label: "安培力 F安=BIL", value: `${st.fa.toFixed(3)} N（阻碍运动）` },
+      { label: "棒速 v", value: `${st.v.toFixed(3)} m/s` },
+      { label: mode === 1 ? "末速 v∞=FR/(B²L²)" : "理论滑行总位移 v₀τ", value: mode === 1 ? `${vInf.toFixed(3)} m/s` : `${((this.params.v0 as number) * tau).toFixed(3)} m` },
+      { label: "时间常数 τ=mR/(B²L²)", value: `${tau.toFixed(3)} s` },
+      { label: "通过电荷量 q=∫I·dt", value: `${st.q.toFixed(4)} C（=BLΔx/R=${((BL * st.x) / R).toFixed(4)}）` },
+      { label: "焦耳热 Q=∫I²R·dt", value: `${st.heat.toFixed(4)} J` },
+      ...(mode === 1
+        ? [{ label: "能量核对 W_F−(ΔEk+Q)", value: `${residue.toExponential(2)} J` }]
+        : [{ label: "动能→电能→内能", value: `Ek 已转化 ${(((this.params.v0 as number) ** 2 * m) / 2 - 0.5 * m * st.v * st.v).toFixed(3)} J` }]),
+    ];
+  }
+
+  private readoutGas(): ReadoutLine[] {
+    const st = this.state as GasState;
+    const { mode, n, T, V } = this.params;
+    const U = 1.5 * n * GAS_R * st.T;
+    const modeHint =
+      mode === 0
+        ? "等温：调 V 滑杆（T 已锁）"
+        : mode === 1
+          ? "等压：调 T 滑杆（V 自动跟随）"
+          : "等容：调 T 滑杆（V 已锁）";
+    return [
+      { label: "压强 P=nRT/V", value: `${st.P.toFixed(2)} kPa` },
+      { label: "体积 V", value: `${st.V.toFixed(2)} L` },
+      { label: "温度 T", value: `${st.T.toFixed(1)} K（${(st.T - 273.15).toFixed(1)} °C）` },
+      { label: "PV/T = nR（守恒）", value: `${((st.P * st.V) / st.T).toFixed(3)} kPa·L/K` },
+      { label: "内能 U=3nRT/2", value: `${U.toFixed(1)} J（单原子）` },
+      { label: "分子示意动能 ∝T", value: `${Math.sqrt(st.T).toFixed(1)}（√T 标度）` },
+      { label: "当前模式", value: modeHint },
+      { label: "参数区设定", value: `T=${T.toFixed(0)}K · V=${V.toFixed(1)}L · n=${n.toFixed(1)}mol` },
+    ];
+  }
+
+  private readoutOptics(): ReadoutLine[] {
+    const st = this.state as OpticsState;
+    const { n1, n2, theta1 } = this.params;
+    return [
+      { label: "入射角 θ₁", value: `${theta1}°` },
+      { label: "折射角 θ₂", value: st.tir ? "—（全反射）" : `${((st.theta2 * 180) / Math.PI).toFixed(2)}°` },
+      { label: "n₁sinθ₁ / n₂sinθ₂", value: `${(n1 * st.sin1).toFixed(4)} / ${(n2 * st.sin2).toFixed(4)}` },
+      { label: "相对折射率 n₂/n₁", value: `${(n2 / n1).toFixed(4)}` },
+      {
+        label: "临界角 θc=arcsin(n₂/n₁)",
+        value: st.thetaC !== null ? `${((st.thetaC * 180) / Math.PI).toFixed(2)}°` : "不存在（光疏→光密）",
+      },
+      { label: "全反射判定", value: st.tir ? "✅ 发生全反射" : st.thetaC !== null && theta1 > ((st.thetaC * 180) / Math.PI) ? "接近临界" : "未全反射" },
+      { label: "光路可逆", value: "把 n₁/n₂ 对调试试：折射角变入射角" },
+    ];
+  }
+
+  private readoutPhoto(): ReadoutLine[] {
+    const st = this.state as PhotoState;
+    const { W0, I } = this.params;
+    const lambda0 = (299792458 / st.nu0) * 1e9; // 极限波长 nm
+    return [
+      { label: "光子能量 hν", value: `${st.eph.toFixed(3)} eV` },
+      { label: "逸出功 W₀", value: `${W0.toFixed(2)} eV` },
+      { label: "最大初动能 EK=hν−W₀", value: `${st.ek.toFixed(3)} eV` },
+      { label: "遏止电压 Uc=EK/e", value: `${st.ek.toFixed(3)} V` },
+      { label: "截止频率 ν₀=W₀/h", value: `${(st.nu0 / 1e14).toFixed(3)} ×10¹⁴ Hz` },
+      { label: "极限波长 λ₀=c/ν₀", value: `${lambda0.toFixed(0)} nm` },
+      { label: "能否逸出", value: st.emitted ? "✅ 光电子逸出（瞬时发生）" : "❌ 频率不足，光再强也不逸出" },
+      { label: "光电流（示意）", value: st.emitted ? `${(I * 12).toFixed(1)} μA（∝ 光强，与频率无关）` : "0" },
+      { label: "光电子计数", value: `${Math.floor(st.count)} 个` },
     ];
   }
 }

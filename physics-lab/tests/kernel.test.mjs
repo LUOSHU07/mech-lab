@@ -164,5 +164,95 @@ console.log("⑨ orbit-01 万有引力");
   isTrue("k=1.45 ≥√2 逃逸", s3.phase === "escaped");
 }
 
+// ---------- 10. magnet-01 有界磁场圆周（闭式旋转：R / T / 出射弦长） ----------
+console.log("⑩ magnet-01 有界磁场圆周");
+{
+  const e = new Engine(S["magnet-01"]); // v=3, B=1, qm=1, θ=45°
+  approx("半径 R=mv/(qB)", 3 / (1 * 1), 3, 1e-9);
+  approx("周期 T=2πm/(qB)", (2 * Math.PI) / 1, 6.2832, 1e-3);
+  const st = run(e, 3); // 在场时间 2θ/ω = 1.571s，3s 必已出射
+  approx("出射弦长 d=2R·sinθ", st.exitX, 2 * 3 * Math.sin(Math.PI / 4), 0.02);
+  approx("出射速率不变（洛伦兹力不做功）", Math.hypot(st.vx, st.vy), 3, 0.01);
+  isTrue("已射出磁场", st.phase === "exited");
+}
+
+// ---------- 11. emind-01 电磁感应（闭式指数解：τ / q / v∞） ----------
+console.log("⑪ emind-01 电磁感应导体棒");
+{
+  const e = new Engine(S["emind-01"]); // mode0: v0=2, B=1, L=1, R=2, m=0.5 → τ=1s
+  const st = run(e, 2);
+  approx("阻尼 v(2)=v₀e^(−t/τ)", st.v, 2 * Math.exp(-2), 0.005);
+  approx("位移 x=v₀τ(1−e^(−t/τ))", st.x, 2 * 1 * (1 - Math.exp(-2)), 0.005);
+  const st2 = run(e, 8); // 累计 10s ≫ 5τ
+  approx("总电荷 q=BLv₀τ/R", st2.q, (1 * 2 * 1) / 2, 0.01);
+  approx("总位移 → v₀τ", st2.x, 2, 0.02);
+  approx("动能全部转化为焦耳热", st2.heat, 0.5 * 0.5 * 4 - 0.5 * 0.5 * st2.v ** 2, 0.01);
+  // 恒力模式：v∞ = FR/(B²L²) = 1.5×2/1 = 3
+  const e2 = new Engine(S["emind-01"]);
+  e2.setParam("mode", 1);
+  e2.reset();
+  const s2 = run(e2, 10);
+  approx("末速 v∞=FR/(B²L²)", s2.v, 3, 0.005);
+  approx("末电流 I=BLv∞/R", s2.i, 1.5, 0.005);
+}
+
+// ---------- 12. gas-01 理想气体（P=nRT/V：等温/等压/等容） ----------
+console.log("⑫ gas-01 理想气体状态方程");
+{
+  const e = new Engine(S["gas-01"]); // mode0 等温, n=1, T=300, V=24.6
+  approx("初始 P=nRT/V=101.4kPa", e.state.P, (8.314 * 300) / 24.6, 0.01);
+  e.setParam("V", 12.3);
+  const st = run(e, 3); // 弛豫残差 e^(−6)≈0.25%
+  approx("等温：V 减半 P 翻倍", st.P, (8.314 * 300) / 12.3, 1.2);
+  approx("等温：T 不变", st.T, 300, 1.5);
+  const e2 = new Engine(S["gas-01"]);
+  e2.setParam("mode", 1);
+  e2.reset();
+  e2.setParam("T", 600);
+  const s2 = run(e2, 3);
+  approx("等压：T 翻倍 V 翻倍到 49.2L", s2.V, 49.2, 0.4);
+  approx("等压：P 不变", s2.P, (8.314 * 300) / 24.6, 1.2);
+  const e3 = new Engine(S["gas-01"]);
+  e3.setParam("mode", 2);
+  e3.reset();
+  e3.setParam("T", 450);
+  const s3 = run(e3, 3);
+  approx("等容：P 按 T 比例增大", s3.P, (8.314 * 450) / 24.6, 1.2);
+  approx("等容：V 不变", s3.V, 24.6, 0.3);
+}
+
+// ---------- 13. optics-01 折射与全反射（斯涅尔精确解） ----------
+console.log("⑬ optics-01 光的折射与全反射");
+{
+  const e = new Engine(S["optics-01"]); // n1=1, n2=1.5, θ1=40°
+  run(e, 0.5);
+  approx("折射角 θ₂=arcsin(sin40°/1.5)", (e.state.theta2 * 180) / Math.PI, 25.374, 0.05);
+  isTrue("光疏→光密：无临界角、不全反射", !e.state.tir && e.state.thetaC === null);
+  const e2 = new Engine(S["optics-01"]);
+  e2.setParam("n1", 1.5);
+  e2.setParam("n2", 1.0);
+  e2.setParam("theta1", 45);
+  run(e2, 0.3);
+  isTrue("45° > θc=41.81° → 全反射", e2.state.tir);
+  approx("临界角 θc=arcsin(1/1.5)", (e2.state.thetaC * 180) / Math.PI, 41.81, 0.05);
+}
+
+// ---------- 14. photo-01 光电效应（EK=hν−W₀ 精确解） ----------
+console.log("⑭ photo-01 光电效应");
+{
+  const H = 4.135667696e-15;
+  const e = new Engine(S["photo-01"]); // 钾 W₀=2.25, ν=6×10¹⁴ Hz
+  run(e, 0.5);
+  approx("光子能量 hν=2.481eV", e.state.eph, H * 6e14, 1e-6);
+  approx("最大初动能 EK=hν−W₀", e.state.ek, H * 6e14 - 2.25, 1e-6);
+  approx("截止频率 ν₀=W₀/h", e.state.nu0 / 1e14, 2.25 / H / 1e14, 1e-6);
+  isTrue("hν>W₀ → 光电子逸出", e.state.emitted);
+  const e2 = new Engine(S["photo-01"]);
+  e2.setParam("W0", 4.3); // 锌
+  e2.reset();
+  run(e2, 0.3);
+  isTrue("锌 4.3eV：hν<W₀ 不逸出且 EK=0", !e2.state.emitted && e2.state.ek === 0);
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -42,6 +42,16 @@ const GROUPS: { name: string; icon: string; ids: string[]; fold?: boolean }[] = 
     ids: ["collision-01", "momentum-exp-01", "bulletplank-01", "spring-01", "pendulum-01", "wave-01"],
   },
   {
+    name: "选择性必修二 · 磁场与电磁感应",
+    icon: "🧲",
+    ids: ["magnet-01", "emind-01"],
+  },
+  {
+    name: "选择性必修三 · 热学 光学 原子",
+    icon: "🔆",
+    ids: ["gas-01", "optics-01", "photo-01"],
+  },
+  {
     name: "拓展 · 专题与强基",
     icon: "🚀",
     fold: true,
@@ -58,6 +68,11 @@ const ICONS: Record<string, string> = {
   "elevator-01": "🛗",
   "engine-power-01": "🚗",
   "wave-01": "🌊",
+  "magnet-01": "🧲",
+  "emind-01": "⚡",
+  "gas-01": "🌡️",
+  "optics-01": "🔦",
+  "photo-01": "💡",
   "momentum-exp-01": "🎳",
   "inclined-plane-01": "📐",
   "projectile-01": "🎯",
@@ -352,7 +367,7 @@ export default function App() {
               力学实验室 <span className="font-normal text-emerald-100/90">MechLab</span>
             </div>
             <div className="text-[11px] text-emerald-200/85">
-              中学物理交互仿真 · 23 个实验 · 真实材料库 · 固定步长 1/120s · 离线可用
+              中学物理交互仿真 · 28 个实验 · 真实材料库 · 固定步长 1/120s · 离线可用
             </div>
           </div>
         </div>

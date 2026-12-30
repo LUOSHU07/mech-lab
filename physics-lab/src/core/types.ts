@@ -34,6 +34,12 @@ export type ExperimentKind =
   | "bulletPlank"
   | "pendulum"
   | "orbit"
+  /** 2026-11 课程补全包：磁场 / 电磁感应 / 热学 / 光学 / 原子 */
+  | "magnet"
+  | "emind"
+  | "gas"
+  | "optics"
+  | "photo"
   /** 教材实验包 */
   | "paperTape"
   | "newton2"
